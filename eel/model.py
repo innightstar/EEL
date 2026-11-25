@@ -45,6 +45,12 @@ INTERNAL_KINDS = frozenset(
     {AssetKind.ROUTE, AssetKind.FLOW, AssetKind.SCRIPT, AssetKind.WORKFLOW}
 )
 
+# 委派：action.tool == DELEGATE_TOOL 时展开成子代理调用。
+# args["route"] 指定子路由；该资产的 reads 就是子代理的上下文切片。
+# 定义在 kernel 里，因为训练期（runner）与推理期（serve）都要用它。
+DELEGATE_TOOL = "delegate"
+MAX_DELEGATE_DEPTH = 5
+
 
 def get_path(state: dict[str, Any], path: str) -> Any:
     """取点分路径的值，缺失返回 None。"""

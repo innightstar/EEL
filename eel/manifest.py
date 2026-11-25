@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from .model import Asset, AssetSet, Precondition
+from .model import DELEGATE_TOOL, Asset, AssetSet, Precondition
 
 
 # 当前 schema 版本。工厂升级资产格式时递增；kernel 只保证支持 N 与 N-1。
@@ -222,6 +222,13 @@ def compile_agent(
         seen.add(cur)
         reachable.append(cur)
         stack.extend(assets[cur].children)
+        # 跟随委派边：子代理要跑的子路由也必须在锁定快照里，否则推理期会
+        # 撞上"目标不在快照"的结构错误——那是编译期该发现的问题。
+        action = assets[cur].action
+        if action is not None and action.tool == DELEGATE_TOOL:
+            target = action.args.get("route")
+            if target:
+                stack.append(str(target))
 
     return AgentManifest(
         id=agent_id,

@@ -19,16 +19,13 @@ from typing import Any, Callable, Iterable
 
 from .cost import BASE_PER_STEP, instruction_tokens, text_tokens, value_tokens
 from .evaluate import Outcome, evaluate, task_done
-from .model import Action, Asset, AssetKind, AssetSet
+from .model import Action, Asset, AssetKind, AssetSet, DELEGATE_TOOL
 from .tools import Toolbox, digest
 from .trace import TraceRecord, Tracer
 from .verify import check_expects, describe_failures
 
 
 MAX_STEPS_DEFAULT = 12
-
-# 委派：动作名约定。args.route 指定子路由；reads 就是子代理的上下文切片规格。
-DELEGATE_TOOL = "delegate"
 
 
 @dataclass
@@ -199,6 +196,7 @@ class Runner:
                         disabled=disabled, seed=seed, max_steps=max_steps,
                     )
                     area += sub_res.area          # 子上下文是真实成本，照计
+                    steps += 1                    # 委派本身也是一步决策
                     steps += sub_res.steps
                     used.extend(sub_res.used_assets)
                     validated.extend(sub_res.validated)

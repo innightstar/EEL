@@ -1,0 +1,293 @@
+
+==============================================================================
+1. 资产集与引用完整性
+==============================================================================
+资产数: 13  内部资产: 12  泛用: 1
+完整性门禁: 通过
+孤儿资产: 无
+质量提示 (advisories): 3 条 —— 不是错误，但会让资产无法被验证
+  - flow.obsolete: missing why.claim
+  - flow.obsolete: missing expects
+  - route.legacy: missing why.claim
+图: 13 节点, invokes=11, affects=10
+
+==============================================================================
+2. 调用闭包 vs 效应闭包（R1：闭环闭的是控制，不是状态）
+==============================================================================
+flow.install
+  调用闭包 (谁被它触发)      : (none)
+  效应闭包 (谁消费它的输出)  : ['flow.delegate-repair', 'flow.rebuild', 'flow.tests']
+  → flow.install: 3 consumer(s) invisible to call closure → flow.delegate-repair, flow.rebuild, flow.tests
+flow.rebuild
+  调用闭包 (谁被它触发)      : (none)
+  效应闭包 (谁消费它的输出)  : ['flow.delegate-repair', 'flow.tests']
+  → flow.rebuild: 2 consumer(s) invisible to call closure → flow.delegate-repair, flow.tests
+
+  注意 flow.tests 在 flow.install 的效应闭包里，却不在调用闭包里。
+  如果按调用闭包做消融，会以为删掉 install 只影响它自己，而实际上
+  rebuild / tests 会静默地读旧 build 值——差分是错的，且不报错。
+
+==============================================================================
+2.5 why / expects：资产从「声明」变成可验证的 {P} flow {Q}
+==============================================================================
+flow.tests.why.claim      : 只有实际跑过测试才能确认任务完成——它是质量信号的唯一来源，工具报 ok 不等于测试通过
+flow.tests.why.hypothesis : cause
+flow.tests.why.evidence   : ['episode:task-a']
+flow.tests.expects (Q) : {'tests': 'pass'}
+flow.tests.reads/writes: ['build'] / ['tests']
+
+结构上的'带来了什么'：enables(flow.install) = ['flow.delegate-repair', 'flow.rebuild', 'flow.tests']
+  —— 这可以从 reads/writes 算出来，所以不存进资产（存了会漂移）。
+     价值上的'带来了什么'（省几步）是**测量值**，存在 trace/消融层，
+     按 (asset_id, version, model_version, asset_set_commit) 键存。
+     写进资产 = 把当前模型的数值冻结成长期资产的一部分。
+
+  为什么 Q 必须有：真实系统里最常见的失败是'工具报成功但什么都没变'
+  （命令 exit 0、产物是旧的）。没有 Q，这种失败在 trace 里和成功一样。
+  假成功实验: deviation=True  steps=6  success=False
+    seq=1  postcondition unmet: build: expected 'fixed', got 'broken'
+    postcondition_detail={'build': {'expected': 'fixed', 'actual': 'broken'}}
+
+==============================================================================
+3. 跑三个任务：两个干净命中，一个误进
+==============================================================================
+task-a  class=dep-repair  cause=missing_dep
+  命中路线: route.repair-missing-dep
+  成功=True  步数=3  deviation=False  置信=1.00
+  命中资产: ['route.repair-missing-dep', 'flow.install', 'flow.rebuild', 'flow.tests']
+  验证通过(后置条件成立): ['flow.install', 'flow.rebuild', 'flow.tests', 'route.repair-missing-dep']
+  trace: runs\task-a-s0-80e397.jsonl
+task-b  class=cache-repair  cause=stale_cache
+  命中路线: route.repair-cache
+  成功=True  步数=3  deviation=False  置信=1.00
+  命中资产: ['route.repair-cache', 'flow.clear-cache', 'flow.rebuild', 'flow.tests']
+  验证通过(后置条件成立): ['flow.clear-cache', 'flow.rebuild', 'flow.tests', 'route.repair-cache']
+  trace: runs\task-b-s0-a03f6c.jsonl
+task-c  class=conflict-repair  cause=dep_conflict
+  命中路线: route.fix-generic
+  成功=True  步数=5  deviation=True  置信=1.00
+  命中资产: ['route.fix-generic', 'flow.install']
+  验证通过(后置条件成立): []
+  trace: runs\task-c-s0-f9dae4.jsonl
+
+  task-c 的 deviation 记录（误进的唯一可见痕迹）：
+    seq=1 reason='flow failed: install irrelevant for cause=dep_conflict'
+    entry_basis={'build == broken': True}
+
+  消融看不见误进的风险：trace 只记'命中该资产'，看起来是正常采用。
+  所以 precondition 必须显式化，并把入口判定依据写进 trace。
+
+==============================================================================
+4. 噪声地板：空消融（什么都不删，重跑）
+==============================================================================
+task-a  噪声地板: 面积 σ=0.0 (容忍 7.6), 步数 σ=0.00, 成功率 σ=0.00
+  步数分布均值=3.00  成功率=1.00
+task-c  噪声地板: 面积 σ=71.9 (容忍 71.9), 步数 σ=1.21, 成功率 σ=0.00
+  步数分布均值=5.83  成功率=1.00
+
+  结论：路线全覆盖的任务噪声为 0；一旦发生探索，噪声就出现了。
+  贡献估计只有在超过这个地板时才有意义——先测它，再谈任何 Δ。
+
+==============================================================================
+5. 配对消融（同 seed，只改目标资产）
+==============================================================================
+flow.install on task-a  [承重资产：删掉后要回退到探索]
+  质量 1.00 → 1.00 | 面积 151 → 272 (Δ=-121.0) | 步数 3.00 → 5.00
+  → keep: 删掉更费上下文 (Δ面积=-121.0) → 资产有效省面积
+flow.tests on task-a  [边缘资产：删掉后探索会补上，几乎无差]
+  质量 1.00 → 1.00 | 面积 151 → 148 (Δ=+3.0) | 步数 3.00 → 3.00
+  → keep: 差异落在噪声地板内 → 无法区分，保守保留
+route.fix-generic on task-c  [过松的路线：误进，白走一步]
+  质量 1.00 → 1.00 | 面积 277 → 227 (Δ=+50.0) | 步数 5.00 → 4.00
+  → cold: 质量不掉但删掉更省上下文 (Δ面积=+50.0) → 资产无用
+
+  本轮用 waste_prob=0 的 measure runner：消融跑关探索噪声，
+  否则第 4 节的噪声地板会吞掉小量级的差异。
+  成本口径是**上下文面积**（Σ 每步上下文长度），步数只是兜底代理。
+  理由：3 步 × 8k 比 5 步 × 2k 更贵，但按步数看前者更优——
+  步数会把'把全部背景一次注入'的假优化记成收益。
+  判定仍是字典序：先看质量是否下降，再看成本。
+
+==============================================================================
+6. 零归因淘汰：死资产扫描（只需要 usage 计数）
+==============================================================================
+批量 6 个任务，命中总步数 23
+  从未命中的流 : ['flow.delegate-repair', 'flow.inspect', 'flow.obsolete']
+  从未匹配的路线: ['route.heavy-repair', 'route.legacy']
+
+  这批判定不需要贡献估计、不需要权重网络、不需要消融——
+  M0 一做完就能跑，是投入回报最高的一步。
+  注意 flow.inspect 也出现在'未命中'里：它只在探索段被自发调用，
+  而探索段不挂资产（asset_id=None）——这正是'探索段是待沉淀的原料'。
+
+==============================================================================
+7. 复用账本：解耦是被测出来的，不是被声明的
+==============================================================================
+flow.clear-cache                 origin=cache-repair   validated_on=cache-repair                 transfer=0 → single-context
+flow.delegate-repair             origin=dep-repair     validated_on=-                            transfer=0 → unvalidated
+flow.inspect                     origin=?              validated_on=-                            transfer=0 → unvalidated
+flow.install                     origin=dep-repair     validated_on=dep-repair                   transfer=0 → single-context
+flow.obsolete                    origin=?              validated_on=-                            transfer=0 → unvalidated
+flow.rebuild                     origin=dep-repair     validated_on=cache-repair,dep-repair      transfer=1 → cross-context
+flow.tests                       origin=dep-repair     validated_on=cache-repair,dep-repair      transfer=1 → cross-context
+route.fix-generic                origin=?              validated_on=-                            transfer=0 → unvalidated
+route.heavy-repair               origin=?              validated_on=-                            transfer=0 → unvalidated
+route.legacy                     origin=?              validated_on=-                            transfer=0 → unvalidated
+route.repair-cache               origin=cache-repair   validated_on=cache-repair                 transfer=0 → single-context
+route.repair-missing-dep         origin=dep-repair     validated_on=dep-repair                   transfer=0 → single-context
+
+  origin = 它从哪个任务类来；validated_on = 后置条件在哪些类上真的成立；
+  transfer = validated_on - {origin}，即跨类复用证据。
+
+  cross-context : ['flow.rebuild', 'flow.tests']
+  single-context: ['flow.clear-cache', 'flow.install', 'route.repair-cache', 'route.repair-missing-dep']
+
+  关键点：
+  1. flow.rebuild / flow.tests 被 route.repair-cache 重新组合进 cache-repair 类，
+     所以它们获得了跨类证据——复用靠**组合**，不靠把资产改得更笼统。
+  2. flow.install 只在 dep-repair 类验证过。它不是坏资产，只是**未知**是否可复用。
+     账本的作用是让这个区别可见，而不是惩罚窄资产。
+  3. 探索段不挂 asset_id，所以它做对的事**不累积复用证据**。
+     复用只能靠主动在新任务类上评估，被动观察不算数。
+
+  绑定检查（把目标环境暴露的状态喂进来，看哪些资产绑不上）：
+    完整环境 ['build', 'cause', 'cause_known', 'repo', 'tests'] → 全部可绑定
+    缺 cause 的环境 ['build', 'repo']：
+      flow.clear-cache: 缺 ['cause']
+      flow.delegate-repair: 缺 ['cause']
+      flow.install: 缺 ['cause']
+    —— 这就是'状态句柄耦合'：只读 cause 的资产无法绑到不暴露 cause 的环境。
+
+==============================================================================
+8. 蒸馏：内部资产 → 泛用知识（导出，不是改写）
+==============================================================================
+  候选（按价值排序：跨类已验证优先，其次是有反例的）：
+    flow.rebuild: 跨类已验证 ['cache-repair']
+    flow.tests: 跨类已验证 ['cache-repair']
+    flow.install: 误进/违约 9 次
+
+  蒸馏 3 条：新写入 0，已存在跳过 3（按 derived_from 去重）
+
+  样例知识记录——注意 action=null，expects 从「后置条件」降级为「可校验预测」：
+    id      : knowledge.flow.rebuild
+    claim   : 在 cache-repair, dep-repair 类任务上：当 无需额外前提 成立时，执行 flow.rebuild 可达成 build=ok
+    entry   : {}
+    expects : {'build': 'ok'}
+    origin  : {'derived_from': 'flow.rebuild@v4', 'commit': '8eecd1da411d', 'validated_on': 'cache-repair,dep-repair'}
+    notes   : 内部资产负责精度，本记录负责射程：不带可执行绑定，不可消融。
+
+  三条铁律：
+  1. 导出而非改写——claim 由 entry/expects/origin 拼出，不引入新信息。
+     自由总结那一步就是失真的入口：资产是验证过的，话不是。
+  2. 带上反例——最值钱的出口不是'这条路有效'，而是'这几类必须区分'。
+  3. 继承耐久性——源资产是 model_patch，知识也带短 TTL，否则怪癖永久存活。
+
+==============================================================================
+9. 知识层的失效检测：过期与竞争性预测
+==============================================================================
+  知识记录 3 条   过期: 0   竞争性预测: 0
+    no conflicts
+
+  模拟一次资产改版（内存里把 flow.install 的版本 +1，不落盘）：
+    knowledge.flow.install: version_drift — 来源已到 v5，知识停在 v4
+
+  两类发现的处置不同：
+  - 过期（stale）：来源可精确判定 → 自动处理（标记 + 降权 + 重建），不占人的注意力
+  - 竞争性预测（competing）：无法自动裁决 → 进人工确认队列
+    原因是蒸馏丢掉了'这条主张发生在哪个决策点、在什么之后'的上下文，
+    于是'两条互斥主张'与'两个先后步骤'在文本上不可区分。
+  人工队列: 空
+
+==============================================================================
+10. M2：跨运行账本 · 准入闸门 · 冷路径
+==============================================================================
+  账本: {'cells': 8, 'validations': 24, 'assets': 6}
+  flow.rebuild 跨类证据: ['cache-repair']
+  flow.install 跨类证据: 无
+  陈旧证据（版本已变，不参与当前判断）: 0
+  准入（给路线加一步冗余诊断）: reject — 没有证据表明更好（越过下界 -1.56）
+  准入（候选去掉那一步）: accept — 质量不掉且更省（越过上界 2.77）
+  —— 判定是字典序：质量不掉才看成本；预算用完仍无定论一律拒绝。
+  状态分布: {'hot': 1, 'cold': 2, 'retired': 1}
+  本轮回温配额: ['flow.obsolete']
+  回温后状态分布: {'hot': 2, 'cold': 0, 'retired': 2}
+  flow.obsolete → retired (warmup failed 3/3)
+  —— 冷路径不是单向门：池里还有冷资产时，配额至少 1。
+
+==============================================================================
+11. AgentSet：特化 Agent 与推理期
+==============================================================================
+  编译出 2 个专职 Agent，每个锁定资产快照：
+    agent.dep-repair: route=route.repair-missing-dep 锁定 4 资产 boundary={'all_of': ['build == broken', 'cause == missing_dep']}
+    agent.cache-repair: route=route.repair-cache 锁定 4 资产 boundary={'all_of': ['build == broken', 'cause == stale_cache']}
+
+  推理期（无 trace、无评估、无归因）：
+    task-a → done     agent=agent.dep-repair     步数=3  
+    task-b → done     agent=agent.cache-repair   步数=3  
+    task-c → refused  agent=-                    步数=0  no agent claims this task
+  tasks=3 完成=2 拒绝=1 失败=0 放弃=0 | 拒绝率=0.33 Q失败率=0.00 中止率=0.00 放弃率=0.00
+
+  成本对比（同一任务 task-a）：
+    训练模式：写 27 条 trace（候选集 / propensity / entry_basis / Q 明细）
+    推理模式：写 0 条——ServeRunner 连 run_dir 参数都没有
+    推理期只剩三个计数：{'refusal_rate': 0.3333333333333333, 'postcondition_failure_rate': 0.0, 'abort_rate': 0.0, 'abandonment_rate': 0.0, 'completion_rate': 0.6666666666666666}
+
+  覆盖检查是实测的，不是静态比较（entry 是模型驱动的，没法比字符串）：
+    两个专职 Agent：多重认领率=0.00 无人认领率=0.33
+    再加一个过松的 Agent：多重认领率=0.33 无人认领率=0.00 ← 边界重叠，编译期就该拦
+
+  依赖方向：serve.py 只 import manifest / model / verify / tools。
+  推理期加载不到 trace / ablation / ledger——这是结构断言，有测试钉住。
+
+==============================================================================
+12. 任务契约与产出物：验收是证据包，不是断言
+==============================================================================
+  契约: intent='把 demo 仓库的构建修好，并确认测试通过'
+        acceptance={'build': 'ok', 'tests': 'pass'} required=['diagnosis']
+  执行 → done（3 步）
+  产出物落盘: task-a-diagnosis-cfb357a3  tier=local  digest=cfb357a3…
+  带环境指纹: commit=8eecd1da411d env=fake-1
+  验收（断言 + 证据）: 通过
+
+  需求超出路线能力时，如实记放弃、不伪装成完成：
+    '顺手把文档也更新了' → abandoned
+    tasks=2 完成=1 拒绝=0 失败=0 放弃=1 | 拒绝率=0.00 Q失败率=0.00 中止率=0.00 放弃率=0.50
+
+  归档策略：默认本地 · 被引用即升级 · 失败/放弃强制归档
+    diagnosis 被引用一次 → 升级归档
+    强制归档: ['task-a-abandon-note-e0a0b9f6']
+    统计: {'total': 2, 'local': 0, 'archive': 2, 'forced': 1}
+
+  —— 只归档'高价值'会系统性丢掉失败证据，而失败是反例的唯一来源。
+
+==============================================================================
+13. 委派：把面积从 n² 压回 n
+==============================================================================
+  任务携带大日志: 2400 字符 ≈ 2104 token
+
+  直做（在父上下文里逐步做）:
+    route=route.repair-missing-dep  步数=3  面积=6475
+  委派（子代理只看 reads 切片）:
+    route=route.heavy-repair  步数=4  面积=2342
+    → 面积比 0.36×，省下 64%
+
+  为什么能省：直做时每一步都带着那坨日志（面积随步数累积）；
+  委派时父层只付一次，子代理在 {repo, build, cause} 的切片上工作。
+  切片规格就是资产自己的 reads——不需要新的 schema。
+
+  代价：子代理看不到父层上下文，切片必须写准。漏一个句柄，
+  子任务会在信息不全的情况下'成功'——这比失败更危险。
+
+==============================================================================
+14. trace 校验
+==============================================================================
+记录数: 96  校验问题: 0
+gap=0  deviation=9  explore 步=42
+
+==============================================================================
+小结
+==============================================================================
+M0 已具备：流元模型 / git 事实源 / 完备 trace / 图投影 / 引用完整性门禁
+M1 已具备：效应闭包 / 空消融噪声地板 / 配对消融 / 字典序裁决 / 后置条件
+M1.5 已具备：why / expects 三元组 / 复用账本 / 句柄绑定检查
+下一步 (M2+)：跨任务聚合、held-out 置换准入、冷路径与回温、权重网络
