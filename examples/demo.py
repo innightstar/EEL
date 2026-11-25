@@ -26,6 +26,12 @@ from eel.ablation import (  # noqa: E402
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
 from eel.admission import gate, replace_asset  # noqa: E402
+from eel.adversary import (  # noqa: E402
+    apply_suggestions,
+    counterexamples,
+    heldout_from,
+    summary as adversary_summary,
+)
 from eel.artifact import ArtifactStore, verify_acceptance  # noqa: E402
 from eel.cost import value_tokens  # noqa: E402
 from eel.distill import candidates, distill  # noqa: E402
@@ -533,7 +539,33 @@ def main() -> None:
     print("  宁可晚特化，不可早特化：前者只是继续付训练期成本，")
     print("  后者会把未收敛的流程冻结成'看起来确定'的东西——而且没有 trace 可查。")
 
-    hr("15. trace 校验")
+    hr("15. 对抗校验：从反例反推边界")
+    samples = [(task, measure.run(task, seed=0)) for task in (TASK_A, TASK_B, TASK_C)]
+    exs = counterexamples(assets, "route.fix-generic", samples)
+    print("  要回答的不是'它做对了吗'，而是'它会在哪儿错'：")
+    print(adversary_summary(exs))
+    print()
+    if exs:
+        patched = apply_suggestions(assets, exs)
+        route = patched["route.fix-generic"]
+        print(f"  打补丁（副本，不动原资产）: invalid_when = {route.invalid_when}")
+        patched_runner = Runner(
+            patched, demo_toolbox(), agent=ExploreAgent(waste_prob=0.0),
+            run_dir=RUN_DIR / "patched", model_version="fake-1",
+            asset_set_commit=commit,
+        )
+        before = measure.run(TASK_C, seed=0)
+        after = patched_runner.run(TASK_C, seed=0)
+        print(f"  同一个任务：改前 route={before.route} deviation={before.deviation}")
+        print(f"              改后 route={after.route} deviation={after.deviation}")
+        print("  → 边界补上之后，它不再误进，而是回落到探索（然后自己修好）")
+        heldout = heldout_from(exs, {t["id"]: t for t in (TASK_A, TASK_B, TASK_C)})
+        print(f"  这些反例同时变成准入 held-out：{[h['id'] for h in heldout]}")
+        print()
+        print("  立场：只产出建议，不自动写入。一条反例就改边界，是用单样本过拟合——")
+        print("  边界变更要走工厂的评审与准入。")
+
+    hr("16. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))
