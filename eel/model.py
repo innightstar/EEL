@@ -31,13 +31,22 @@ class Durability(str, Enum):
     MODEL_PATCH = "model_patch"  # 模型缺陷补丁，随模型版本过期
 
 
+class Hypothesis(str, Enum):
+    """这条决策背后的假设类型。它决定资产能不能随模型升级存活。"""
+
+    CAUSE = "cause"            # 因果：因为 X，所以做 Y
+    SHORTCUT = "shortcut"      # 捷径：跳过某步仍然安全
+    TOOL_QUIRK = "tool_quirk"  # 工具怪癖：这个工具必须这样用
+    UNKNOWN = "unknown"
+
+
 # 内部资产 = 可消融、可归因、可变异的那一层
 INTERNAL_KINDS = frozenset(
     {AssetKind.ROUTE, AssetKind.FLOW, AssetKind.SCRIPT, AssetKind.WORKFLOW}
 )
 
 
-def _get(state: dict[str, Any], path: str) -> Any:
+def get_path(state: dict[str, Any], path: str) -> Any:
     """取点分路径的值，缺失返回 None。"""
     cur: Any = state
     for part in path.split("."):
@@ -46,6 +55,9 @@ def _get(state: dict[str, Any], path: str) -> Any:
         else:
             return None
     return cur
+
+
+_get = get_path  # 兼容内部旧名字
 
 
 def _eval_predicate(expr: str, state: dict[str, Any]) -> bool:
@@ -105,6 +117,45 @@ class Precondition:
 
 
 @dataclass
+class Rationale:
+    """为什么要做这个决策。
+
+    `claim` 是一条**可被推翻的假设**，不是解释性文字。有了它，变异才有靶子：
+    改一条流的时候，你改的是"因为 X 所以做 Y"这个主张。
+
+    `evidence` 是这条主张的来源（episode / trace 编号）。它同时回答了
+    "这条资产能活多久"：证据来自环境事实就是长期不变量，来自某次模型行为
+    就是模型补丁。
+    """
+
+    claim: str = ""
+    evidence: list[str] = field(default_factory=list)
+    hypothesis: str = Hypothesis.UNKNOWN.value
+
+    def is_empty(self) -> bool:
+        return not self.claim.strip()
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.claim:
+            out["claim"] = self.claim
+        if self.evidence:
+            out["evidence"] = list(self.evidence)
+        if self.hypothesis and self.hypothesis != Hypothesis.UNKNOWN.value:
+            out["hypothesis"] = self.hypothesis
+        return out
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> "Rationale":
+        raw = raw or {}
+        return cls(
+            claim=raw.get("claim", ""),
+            evidence=list(raw.get("evidence", [])),
+            hypothesis=raw.get("hypothesis", Hypothesis.UNKNOWN.value),
+        )
+
+
+@dataclass
 class Action:
     """流的动作。骨架用工具名 + 参数表示。"""
 
@@ -126,7 +177,9 @@ class Asset:
     id: str
     kind: AssetKind
     entry: Precondition = field(default_factory=Precondition)
+    why: Rationale = field(default_factory=Rationale)
     action: Action | None = None
+    expects: dict[str, Any] = field(default_factory=dict)  # 后置条件 {handle: 期望值}
     reads: list[str] = field(default_factory=list)   # 读取的外部状态句柄
     writes: list[str] = field(default_factory=list)  # 写入的外部状态句柄
     children: list[str] = field(default_factory=list)
@@ -142,7 +195,9 @@ class Asset:
             "id": self.id,
             "kind": self.kind.value,
             "entry": self.entry.to_dict(),
+            "why": self.why.to_dict(),
             "action": self.action.to_dict() if self.action else None,
+            "expects": dict(self.expects),
             "reads": list(self.reads),
             "writes": list(self.writes),
             "children": list(self.children),
@@ -159,7 +214,9 @@ class Asset:
             id=raw["id"],
             kind=AssetKind(raw["kind"]),
             entry=Precondition.from_dict(raw.get("entry")),
+            why=Rationale.from_dict(raw.get("why")),
             action=Action.from_dict(action) if action else None,
+            expects=dict(raw.get("expects") or {}),
             reads=list(raw.get("reads", [])),
             writes=list(raw.get("writes", [])),
             children=list(raw.get("children", [])),
@@ -223,8 +280,26 @@ class AssetSet:
         walk(root_id)
         return out
 
-    def candidate_routes(
-        self,
+    def enables(self, asset_id: str) -> list[str]:
+        """结构上的"带来了什么"：谁的读依赖它的写。
+
+        这是**可计算**的，所以不存进资产（存了会漂移）。而"价值上带来了什么"
+        （省几步）是**测量**出来的，必须留在 trace / 消融层，按版本键存——
+        写进资产就等于把当前模型的数值冻结成了长期资产的一部分。
+        """
+        asset = self.assets.get(asset_id)
+        if asset is None:
+            return []
+        written = set(asset.writes)
+        if not written:
+            return []
+        return sorted(
+            a.id
+            for a in self.assets.values()
+            if a.id != asset_id and written & set(a.reads)
+        )
+
+    def candidate_routes(        self,
         state: dict[str, Any],
         disabled: frozenset[str] = frozenset(),
         explore_propensity: float = 0.0,

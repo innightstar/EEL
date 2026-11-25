@@ -7,7 +7,18 @@
       "cause == missing_dep"
     ]
   },
+  "why": {
+    "claim": "构建失败且病因已确认为缺依赖时，可以跳过诊断直接修——入口条件本身就携带了诊断结论",
+    "evidence": [
+      "episode:task-a"
+    ],
+    "hypothesis": "shortcut"
+  },
   "action": null,
+  "expects": {
+    "build": "ok",
+    "tests": "pass"
+  },
   "reads": [],
   "writes": [],
   "children": [
@@ -17,6 +28,6 @@
   ],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 1,
-  "notes": "入口条件本身就编码了'已经知道是缺依赖'，所以这条路线省掉诊断步。这是路线收益的最干净形态。"
+  "version": 2,
+  "notes": "路线级后置条件 = 整条路线承诺的终态。它让'走完但没做成'变成可检测的契约违约，而不是靠任务级 success 事后判。"
 }

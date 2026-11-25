@@ -65,6 +65,10 @@ class TraceRecord:
     output_digest: str | None = None
     effect_handles: list[str] = field(default_factory=list)
 
+    # 后置条件（资产的 Q 部分）：让"工具假成功"与"误进"可见
+    postcondition_ok: bool | None = None
+    postcondition_detail: dict[str, Any] = field(default_factory=dict)
+
     # 结果与置信
     outcome: str | None = None            # ok / fail / unknown
     confidence: float | None = None

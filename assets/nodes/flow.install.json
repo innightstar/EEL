@@ -2,9 +2,19 @@
   "id": "flow.install",
   "kind": "flow",
   "entry": {},
+  "why": {
+    "claim": "当病因确认为缺依赖时，装依赖是唯一能把 build 推进到 fixed 的动作",
+    "evidence": [
+      "episode:task-a"
+    ],
+    "hypothesis": "cause"
+  },
   "action": {
     "tool": "install",
     "args": {}
+  },
+  "expects": {
+    "build": "fixed"
   },
   "reads": [
     "cause"
@@ -15,6 +25,6 @@
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 1,
-  "notes": "最小资产：一个点 + 一条流。写入 build 句柄，因此 rebuild / tests 是它的效应消费者（但都不是它的调用子节点）。"
+  "version": 2,
+  "notes": "最小资产 = 点 + 入口条件 + 流 + 后置条件。写入 build 句柄，rebuild / tests 是它的效应消费者但不在调用闭包里。"
 }

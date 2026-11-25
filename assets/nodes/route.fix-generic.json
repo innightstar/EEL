@@ -6,7 +6,16 @@
       "build == broken"
     ]
   },
+  "why": {
+    "claim": "构建坏了就可以直接装依赖再重建（假设过于笼统，cause 不是缺依赖时不成立）",
+    "evidence": [],
+    "hypothesis": "unknown"
+  },
   "action": null,
+  "expects": {
+    "build": "ok",
+    "tests": "pass"
+  },
   "reads": [],
   "writes": [],
   "children": [
@@ -16,6 +25,6 @@
   ],
   "safe_to_explore": true,
   "durability": "model_patch",
-  "version": 1,
+  "version": 2,
   "notes": "反面样本：入口条件过松。cause 不是 missing_dep 时也会误进，然后第一步就失败。误进比漏进危险，且消融看不见风险。"
 }

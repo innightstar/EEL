@@ -20,6 +20,7 @@ from .evaluate import Outcome, evaluate, task_done
 from .model import Action, Asset, AssetKind, AssetSet
 from .tools import Toolbox, digest
 from .trace import TraceRecord, Tracer
+from .verify import check_expects, describe_failures
 
 
 MAX_STEPS_DEFAULT = 12
@@ -157,7 +158,11 @@ class Runner:
                 outcome = self.toolbox.call(asset.action, state)
                 steps += 1
                 used.append(asset.id)
-                records = self._emit(
+                # 后置条件：工具说 ok 不等于效应发生了。这是 Q 的存在理由。
+                pc_ok, pc_fail = (
+                    check_expects(asset.expects, state) if asset.expects else (True, {})
+                )
+                self._emit(
                     tracer,
                     task_id=task_id,
                     seq=seq,
@@ -171,11 +176,17 @@ class Runner:
                     before=before,
                     after={k: state.get(k) for k in asset.writes},
                     outcome=outcome.ok,
+                    postcondition_ok=pc_ok if asset.expects else None,
+                    postcondition_detail=pc_fail,
                 )
                 seq += 1
-                del records
-                if not outcome.ok:
+                if not outcome.ok or not pc_ok:
                     deviation = True
+                    reason = (
+                        f"flow failed: {outcome.note}"
+                        if not outcome.ok
+                        else f"postcondition unmet: {describe_failures(pc_fail)}"
+                    )
                     tracer.emit(
                         TraceRecord(
                             task_id=task_id,
@@ -184,7 +195,64 @@ class Runner:
                             parent_point_id=route,
                             asset_id=asset.id,
                             deviation=True,
-                            deviation_reason=f"flow failed: {outcome.note}",
+                            deviation_reason=reason,
+                            candidates=matched,
+                            propensity=prop,
+                            chosen=route,
+                            chosen_prob=prop.get(route),
+                            entry_basis=basis,
+                            postcondition_ok=False,
+                            postcondition_detail=pc_fail,
+                            model_version=self.model_version,
+                            asset_set_commit=self.asset_set_commit,
+                            evaluator_version=self.evaluator_version,
+                        )
+                    )
+                    seq += 1
+                    break
+            if not deviation:
+                # 路线级后置条件：整条路线承诺的终态
+                route_pc_ok, route_pc_fail = (
+                    check_expects(route_asset.expects, state)
+                    if route_asset.expects
+                    else (True, {})
+                )
+                if not route_pc_ok:
+                    deviation = True
+                    tracer.emit(
+                        TraceRecord(
+                            task_id=task_id,
+                            seq=seq,
+                            point_id=route,
+                            asset_id=route,
+                            deviation=True,
+                            deviation_reason=(
+                                "route postcondition unmet: "
+                                + describe_failures(route_pc_fail)
+                            ),
+                            candidates=matched,
+                            propensity=prop,
+                            chosen=route,
+                            chosen_prob=prop.get(route),
+                            entry_basis=basis,
+                            postcondition_ok=False,
+                            postcondition_detail=route_pc_fail,
+                            model_version=self.model_version,
+                            asset_set_commit=self.asset_set_commit,
+                            evaluator_version=self.evaluator_version,
+                        )
+                    )
+                    seq += 1
+                elif not task_done(state):
+                    deviation = True
+                    tracer.emit(
+                        TraceRecord(
+                            task_id=task_id,
+                            seq=seq,
+                            point_id=route,
+                            asset_id=route,
+                            deviation=True,
+                            deviation_reason="route finished but task not done",
                             candidates=matched,
                             propensity=prop,
                             chosen=route,
@@ -196,28 +264,6 @@ class Runner:
                         )
                     )
                     seq += 1
-                    break
-            if not deviation and not task_done(state):
-                deviation = True
-                tracer.emit(
-                    TraceRecord(
-                        task_id=task_id,
-                        seq=seq,
-                        point_id=route,
-                        asset_id=route,
-                        deviation=True,
-                        deviation_reason="route finished but task not done",
-                        candidates=matched,
-                        propensity=prop,
-                        chosen=route,
-                        chosen_prob=prop.get(route),
-                        entry_basis=basis,
-                        model_version=self.model_version,
-                        asset_set_commit=self.asset_set_commit,
-                        evaluator_version=self.evaluator_version,
-                    )
-                )
-                seq += 1
 
         # ---- 第 2 级：自由探索 ----
         if not task_done(state):
@@ -286,6 +332,8 @@ class Runner:
         before: dict[str, Any],
         after: dict[str, Any],
         outcome: bool,
+        postcondition_ok: bool | None = None,
+        postcondition_detail: dict[str, Any] | None = None,
     ) -> TraceRecord:
         return tracer.emit(
             TraceRecord(
@@ -304,6 +352,8 @@ class Runner:
                 inputs_digest=digest(before),
                 output_digest=digest(after),
                 effect_handles=list(asset.reads) + list(asset.writes),
+                postcondition_ok=postcondition_ok,
+                postcondition_detail=dict(postcondition_detail or {}),
                 outcome="ok" if outcome else "fail",
                 confidence=None,
                 confidence_source=None,

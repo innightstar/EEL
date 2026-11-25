@@ -15,8 +15,9 @@ M0（骨架）与 M1（可复现性）的**承重部分**。这三件最无聊�
 
 | 模块 | 作用 | 为什么承重 |
 |---|---|---|
-| `eel/trace.py` | 完备 trace schema | 缺候选集 → 不可识别；缺 `entry_basis` → 误进不可观测；缺 `effect_handles` → 闭包算错 |
+| `eel/trace.py` | 完备 trace schema | 缺候选集 → 不可识别；缺 `entry_basis` → 误进不可观测；缺 `effect_handles` → 闭包算错；缺 `postcondition_ok` → 假成功不可见 |
 | `eel/closure.py` | 调用闭包 vs **效应闭包** | 消融要按效应闭包；按调用闭包会静默读旧状态，差分是错的且不报错 |
+| `eel/verify.py` | **后置条件校验** | 工具报 ok ≠ 效应发生。没有 Q，这种失败和成功在 trace 里无法区分 |
 | `eel/ablation.py` | **空消融噪声地板** | 方差大于你能动作的最小改进时，后面所有 Δ 都是自娱自乐 |
 
 其余：`model`（流元模型）、`graph`（图投影 + 两类边 + 引用完整性）、`runner`（走路线 / 探索 / deviation）、`evaluate`（客观为主 + 人工可缺省，权重重新归一）、`store`（git 事实源 + 按 commit 快照）、`tools`（玩具域）。
@@ -43,15 +44,21 @@ python -m unittest discover -s tests -t . -v
 
 ## 资产模型
 
-最小资产 = 一个点 + 入口条件 + 一条流。
+最小资产 = 一个点 + 入口条件 + 一条流 + 后置条件，即一个 `{P} flow {Q}` 三元组。
 
 ```json
 {
   "id": "flow.install",
   "kind": "flow",
   "entry": {},
+  "why": {
+    "claim": "当病因确认为缺依赖时，装依赖是唯一能把 build 推进到 fixed 的动作",
+    "evidence": ["episode:task-a"],
+    "hypothesis": "cause"
+  },
   "action": {"tool": "install", "args": {}},
-  "reads": ["cause", "cause_known"],
+  "expects": {"build": "fixed"},
+  "reads": ["cause"],
   "writes": ["build"],
   "children": [],
   "safe_to_explore": true,
@@ -60,19 +67,31 @@ python -m unittest discover -s tests -t . -v
 ```
 
 - `kind`: `route` / `flow` / `script` / `workflow` / `knowledge`
+- **`entry`（P）** = 入口条件，**一等字段**：误进比漏进危险，且消融看不见
+- **`why`** = 可被推翻的假设 + 证据。没有它，变异没有靶子；`evidence` 同时决定这条资产能活多久
+- **`expects`（Q）** = 后置条件，运行时可校验。**没有它，"工具报成功但什么都没变"在 trace 里和成功一模一样**
 - `reads` / `writes` = **外部状态句柄**，效应闭包由它派生（R1 的补丁）
-- `entry` = 入口条件。**这是一等字段**：误进比漏进危险，且消融看不见
 - `durability`: `invariant`（环境不变量）/ `model_patch`（随模型版本过期）
 
-## demo 输出的七个结论
+**不写进资产的两件事：**
 
-1. 资产集与引用完整性门禁通过
+| 问题 | 答案在哪 |
+|---|---|
+| 结构上使能了什么 | 可计算（`AssetSet.enables()`） |
+| 价值上省了几步 | **测量层**，按 `(asset_id, version, model_version, asset_set_commit)` 存 |
+
+写进资产等于把当前模型的数值冻结成长期资产的一部分——模型一升级就过期，且过期是静默的。
+
+## demo 输出的结论
+
+1. 资产集与引用完整性门禁通过；advisories 指出缺失的 `why` / `expects`
 2. `flow.tests` 在 `flow.install` 的**效应闭包**里，却不在**调用闭包**里 → R1 实证
-3. 干净命中 vs 误进：`deviation` 是误进的唯一可见痕迹
-4. **噪声地板**：路线全覆盖时为 0；一旦发生探索就出现
-5. 配对消融：承重资产 `keep`、边缘资产落在噪声内、过松路线 `cold`
-6. 零归因淘汰：`usage=0` 直接判死（不需要贡献估计）
-7. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
+3. **后置条件抓住"假成功"**：工具返回 ok 但 `build` 仍是 `broken` → `postcondition unmet` + expected/actual
+4. 干净命中 vs 误进：`deviation` 是误进的唯一可见痕迹
+5. **噪声地板**：路线全覆盖时为 0；一旦发生探索就出现
+6. 配对消融：承重资产 `keep`、边缘资产落在噪声内、过松路线 `cold`
+7. 零归因淘汰：`usage=0` 直接判死（不需要贡献估计）
+8. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
 
 ## 裁决是字典序，不是加权
 

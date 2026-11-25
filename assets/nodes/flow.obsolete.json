@@ -2,10 +2,12 @@
   "id": "flow.obsolete",
   "kind": "flow",
   "entry": {},
+  "why": {},
   "action": {
     "tool": "inspect",
     "args": {}
   },
+  "expects": {},
   "reads": [],
   "writes": [
     "cause_known"
@@ -13,6 +15,6 @@
   "children": [],
   "safe_to_explore": false,
   "durability": "model_patch",
-  "version": 1,
+  "version": 2,
   "notes": "只被 route.legacy 引用，而后者永不匹配 → 从未命中。"
 }

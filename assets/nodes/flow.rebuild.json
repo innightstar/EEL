@@ -2,9 +2,19 @@
   "id": "flow.rebuild",
   "kind": "flow",
   "entry": {},
+  "why": {
+    "claim": "修复后的状态必须经过一次重建才能产出可用产物，否则下游看到的仍是旧构建",
+    "evidence": [
+      "episode:task-a"
+    ],
+    "hypothesis": "cause"
+  },
   "action": {
     "tool": "rebuild",
     "args": {}
+  },
+  "expects": {
+    "build": "ok"
   },
   "reads": [
     "build"
@@ -15,6 +25,6 @@
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 1,
+  "version": 2,
   "notes": "读并写同一个句柄——典型的状态机式流。"
 }

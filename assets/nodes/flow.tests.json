@@ -2,9 +2,19 @@
   "id": "flow.tests",
   "kind": "flow",
   "entry": {},
+  "why": {
+    "claim": "只有实际跑过测试才能确认任务完成——它是质量信号的唯一来源，工具报 ok 不等于测试通过",
+    "evidence": [
+      "episode:task-a"
+    ],
+    "hypothesis": "cause"
+  },
   "action": {
     "tool": "run_tests",
     "args": {}
+  },
+  "expects": {
+    "tests": "pass"
   },
   "reads": [
     "build"
@@ -15,6 +25,6 @@
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 1,
+  "version": 2,
   "notes": "只读 build。它是 flow.install / flow.rebuild 的效应消费者，但在调用树里只是兄弟节点——这就是 R1 的样本。"
 }

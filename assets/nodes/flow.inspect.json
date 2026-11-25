@@ -2,9 +2,17 @@
   "id": "flow.inspect",
   "kind": "flow",
   "entry": {},
+  "why": {
+    "claim": "不知道病因时，先读构建日志是唯一安全的下一步；跳过它只能靠猜测",
+    "evidence": [],
+    "hypothesis": "cause"
+  },
   "action": {
     "tool": "inspect",
     "args": {}
+  },
+  "expects": {
+    "cause_known": true
   },
   "reads": [],
   "writes": [
@@ -13,6 +21,6 @@
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 1,
+  "version": 2,
   "notes": "诊断步。route.repair-missing-dep 之所以更快，就是因为它把这步省掉了。"
 }

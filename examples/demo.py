@@ -24,10 +24,10 @@ from eel.ablation import (  # noqa: E402
     verdict,
 )
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
-from eel.graph import build_graph, integrity_report, orphan_assets  # noqa: E402
+from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.store import AssetStore  # noqa: E402
-from eel.tools import demo_toolbox  # noqa: E402
+from eel.tools import StepOutcome, demo_toolbox  # noqa: E402
 from eel.trace import read_trace  # noqa: E402
 
 
@@ -57,6 +57,10 @@ def main() -> None:
     for p in problems:
         print("  -", p)
     print("孤儿资产:", orphan_assets(assets) or "无")
+    advisories = advisories_report(assets)
+    print(f"质量提示 (advisories): {len(advisories)} 条 —— 不是错误，但会让资产无法被验证")
+    for a in advisories:
+        print("  -", a)
 
     graph = build_graph(assets)
     print(f"图: {len(graph.nodes)} 节点, invokes={len(graph.edges_of('invokes'))}, "
@@ -72,6 +76,41 @@ def main() -> None:
     print("  注意 flow.tests 在 flow.install 的效应闭包里，却不在调用闭包里。")
     print("  如果按调用闭包做消融，会以为删掉 install 只影响它自己，而实际上")
     print("  rebuild / tests 会静默地读旧 build 值——差分是错的，且不报错。")
+
+    hr("2.5 why / expects：资产从「声明」变成可验证的 {P} flow {Q}")
+    tests_asset = assets["flow.tests"]
+    print(f"flow.tests.why.claim      : {tests_asset.why.claim}")
+    print(f"flow.tests.why.hypothesis : {tests_asset.why.hypothesis}")
+    print(f"flow.tests.why.evidence   : {tests_asset.why.evidence}")
+    print(f"flow.tests.expects (Q) : {tests_asset.expects}")
+    print(f"flow.tests.reads/writes: {tests_asset.reads} / {tests_asset.writes}")
+    print()
+    print(f"结构上的'带来了什么'：enables(flow.install) = {assets.enables('flow.install')}")
+    print("  —— 这可以从 reads/writes 算出来，所以不存进资产（存了会漂移）。")
+    print("     价值上的'带来了什么'（省几步）是**测量值**，存在 trace/消融层，")
+    print("     按 (asset_id, version, model_version, asset_set_commit) 键存。")
+    print("     写进资产 = 把当前模型的数值冻结成长期资产的一部分。")
+    print()
+    print("  为什么 Q 必须有：真实系统里最常见的失败是'工具报成功但什么都没变'")
+    print("  （命令 exit 0、产物是旧的）。没有 Q，这种失败在 trace 里和成功一样。")
+    lying = demo_toolbox()
+    lying.register("install", lambda state, args: StepOutcome(ok=True, note="reported success"))
+    liar = Runner(
+        assets,
+        lying,
+        agent=ExploreAgent(waste_prob=0.0),
+        run_dir=RUN_DIR / "lying",
+        model_version="fake-1",
+        asset_set_commit=commit,
+    )
+    liar_res = liar.run(TASK_A, seed=0, max_steps=6)
+    print(f"  假成功实验: deviation={liar_res.deviation}  steps={liar_res.steps}  "
+          f"success={liar_res.success}")
+    for rec in read_trace(liar_res.trace_path):
+        if rec.deviation and rec.postcondition_ok is False:
+            print(f"    seq={rec.seq}  {rec.deviation_reason}")
+            print(f"    postcondition_detail={rec.postcondition_detail}")
+            break
 
     runner = Runner(
         assets,

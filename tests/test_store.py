@@ -56,15 +56,16 @@ class TestAssetStore(unittest.TestCase):
     def test_history_is_reproducible_after_change(self):
         sha_first = self.store.commit("v1")
         asset = self.store.load()["flow.tests"]
-        asset.version = 2
+        before = asset.version
+        asset.version = before + 1
         asset.notes = "changed"
         self.store.save(asset)
         sha_second = self.store.commit("v2")
         self.assertNotEqual(sha_first, sha_second)
         old = self.store.load_at(sha_first)["flow.tests"]
         new = self.store.load_at(sha_second)["flow.tests"]
-        self.assertEqual(old.version, 1)
-        self.assertEqual(new.version, 2)
+        self.assertEqual(old.version, before)
+        self.assertEqual(new.version, before + 1)
 
     def test_integrity_gate_blocks_dangling_child(self):
         assets = self.store.load()

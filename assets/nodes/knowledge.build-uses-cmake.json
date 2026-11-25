@@ -2,12 +2,19 @@
   "id": "knowledge.build-uses-cmake",
   "kind": "knowledge",
   "entry": {},
+  "why": {
+    "claim": "这个仓库用 cmake 构建，产物路径固定",
+    "evidence": [
+      "repo:demo"
+    ],
+    "hypothesis": "cause"
+  },
   "action": null,
   "reads": [],
   "writes": [],
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 1,
+  "version": 2,
   "notes": "泛用资产：无因果结构，不可消融、不可归因。只产出 + 分类 + 弱信号降权，不进优化回路。"
 }

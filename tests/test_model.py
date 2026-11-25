@@ -73,7 +73,9 @@ class TestAssetSerialization(unittest.TestCase):
             "id": "x",
             "kind": "flow",
             "entry": {"all_of": ["a == 1"]},
+            "why": {"claim": "因为 a 是 1", "evidence": ["episode:e1"], "hypothesis": "cause"},
             "action": {"tool": "inspect", "args": {}},
+            "expects": {"b": "ok"},
             "reads": ["a"],
             "writes": ["b"],
             "children": [],
@@ -84,6 +86,16 @@ class TestAssetSerialization(unittest.TestCase):
         }
         asset = Asset.from_dict(raw)
         self.assertEqual(asset.to_dict(), raw)
+
+    def test_backward_compatible_without_why_and_expects(self):
+        raw = {"id": "old", "kind": "flow", "action": None}
+        asset = Asset.from_dict(raw)
+        self.assertTrue(asset.why.is_empty())
+        self.assertEqual(asset.expects, {})
+
+    def test_rationale_defaults_to_empty(self):
+        raw = {"id": "no-why", "kind": "flow", "action": {"tool": "t"}, "writes": ["b"]}
+        self.assertTrue(Asset.from_dict(raw).why.is_empty())
 
 
 if __name__ == "__main__":

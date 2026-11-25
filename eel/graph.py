@@ -94,6 +94,24 @@ def build_graph(assets: AssetSet) -> AssetGraph:
     return graph
 
 
+def _declared_handles(assets: AssetSet, asset: Asset, seen: set[str] | None = None) -> set[str]:
+    """一个资产声明过的句柄集合。
+
+    ROUTE 自己不执行动作，它承诺的终态由子树产生，所以要把子树的句柄并进来
+    ——否则每条路线都会因为"expects 里的 handle 不是自己写的"而报错。
+    """
+    seen = seen or set()
+    if asset.id in seen:
+        return set()
+    seen.add(asset.id)
+    handles = set(asset.reads) | set(asset.writes)
+    if asset.kind is AssetKind.ROUTE:
+        for child in asset.children:
+            if child in assets:
+                handles |= _declared_handles(assets, assets[child], seen)
+    return handles
+
+
 def integrity_report(assets: AssetSet) -> list[str]:
     """引用完整性：结构边端点必须存在。图腐化是静默的，所以要做成 CI 门禁。"""
     problems: list[str] = []
@@ -120,7 +138,29 @@ def integrity_report(assets: AssetSet) -> list[str]:
                 f"{asset.id}: no effect_handles declared (reads/writes empty) — "
                 "effect closure cannot see its consumers"
             )
+        declared = _declared_handles(assets, asset)
+        for handle in asset.expects:
+            if handle not in declared:
+                problems.append(
+                    f"{asset.id}: expects handle {handle!r} not declared in reads/writes"
+                )
     return problems
+
+
+def advisories_report(assets: AssetSet) -> list[str]:
+    """不是错误，但缺了会让资产无法被验证的项。
+
+    这两条都直接削弱归因能力，所以应该像 lint 一样常驻可见：
+    - 没有 why.claim → 决策没有可被推翻的假设，变异没有靶子
+    - 没有 expects   → 工具假成功与真正成功在 trace 里长得一样
+    """
+    out: list[str] = []
+    for asset in assets.internal():
+        if asset.why.is_empty():
+            out.append(f"{asset.id}: missing why.claim")
+        if asset.kind is AssetKind.FLOW and not asset.expects and (asset.reads or asset.writes):
+            out.append(f"{asset.id}: missing expects")
+    return out
 
 
 def orphan_assets(assets: AssetSet) -> list[str]:

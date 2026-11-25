@@ -6,7 +6,9 @@
       "repo == nonexistent"
     ]
   },
+  "why": {},
   "action": null,
+  "expects": {},
   "reads": [],
   "writes": [],
   "children": [
@@ -14,6 +16,6 @@
   ],
   "safe_to_explore": false,
   "durability": "model_patch",
-  "version": 1,
+  "version": 2,
   "notes": "死资产样本：入口条件永不成立，用来演示零归因淘汰（usage=0 即可判定）。"
 }
