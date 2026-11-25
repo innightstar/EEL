@@ -26,6 +26,7 @@ from eel.ablation import (  # noqa: E402
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
 from eel.admission import gate, replace_asset  # noqa: E402
+from eel.artifact import ArtifactStore, verify_acceptance  # noqa: E402
 from eel.distill import candidates, distill  # noqa: E402
 from eel.conflicts import check as check_conflicts, review_queue, stale_knowledge  # noqa: E402
 from eel.lifecycle import Lifecycle  # noqa: E402
@@ -33,6 +34,7 @@ from eel.ledger import ReuseLedger  # noqa: E402
 from eel.manifest import compile_agentset  # noqa: E402
 from eel.model import Asset  # noqa: E402
 from eel.serve import ServeRunner  # noqa: E402
+from eel.task import TaskContract  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
     binding_report,
@@ -412,7 +414,57 @@ def main() -> None:
     print("  依赖方向：serve.py 只 import manifest / model / verify / tools。")
     print("  推理期加载不到 trace / ablation / ledger——这是结构断言，有测试钉住。")
 
-    hr("12. trace 校验")
+    hr("12. 任务契约与产出物：验收是证据包，不是断言")
+    store_art = ArtifactStore(RUN_DIR / "artifacts")
+    contract = TaskContract(
+        id="task-a",
+        intent="把 demo 仓库的构建修好，并确认测试通过",
+        acceptance={"build": "ok", "tests": "pass"},
+        required_artifacts=["diagnosis"],
+        max_steps=10,
+    )
+    print(f"  契约: intent={contract.intent!r}")
+    print(f"        acceptance={contract.acceptance} required={contract.required_artifacts}")
+
+    serve2 = ServeRunner(agentset, demo_toolbox())
+    res = serve2.run(TASK_A, contract=contract)
+    print(f"  执行 → {res.status}（{res.steps} 步）")
+
+    ref = store_art.put(
+        task_id="task-a", name="diagnosis",
+        content="构建失败原因：依赖缺失。装依赖后重建，测试通过。",
+        asset_set_commit=commit, env_fingerprint="fake-1", terminal_state=res.status,
+    )
+    print(f"  产出物落盘: {ref.id}  tier={ref.tier}  digest={ref.digest[:8]}…")
+    print(f"  带环境指纹: commit={ref.asset_set_commit} env={ref.env_fingerprint}")
+
+    ok, problems = verify_acceptance(contract, store_art, {"build": "ok", "tests": "pass"})
+    print(f"  验收（断言 + 证据）: {'通过' if ok else problems}")
+
+    print()
+    print("  需求超出路线能力时，如实记放弃、不伪装成完成：")
+    wide = TaskContract(id="task-a", intent="顺手把文档也更新了",
+                        acceptance={"docs": "updated"}, max_steps=10)
+    res2 = serve2.run(TASK_A, contract=wide)
+    store_art.put(
+        task_id="task-a", name="abandon-note",
+        content="文档未更新：这条路线不覆盖文档改动",
+        asset_set_commit=commit, env_fingerprint="fake-1", terminal_state=res2.status,
+    )
+    print(f"    {wide.intent!r} → {res2.status}")
+    print(f"    {serve2.counters.describe()}")
+
+    print()
+    print("  归档策略：默认本地 · 被引用即升级 · 失败/放弃强制归档")
+    store_art.touch(ref.id, promote_after=1)
+    forced = store_art.enforce_policy()
+    print("    diagnosis 被引用一次 → 升级归档")
+    print(f"    强制归档: {forced}")
+    print(f"    统计: {store_art.stats()}")
+    print()
+    print("  —— 只归档'高价值'会系统性丢掉失败证据，而失败是反例的唯一来源。")
+
+    hr("13. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))

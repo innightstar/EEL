@@ -22,6 +22,7 @@ from typing import Any
 
 from .manifest import AgentManifest, AgentSetManifest
 from .model import AssetSet
+from .task import TaskContract
 from .tools import Toolbox
 from .verify import check_expects, describe_failures
 
@@ -29,6 +30,7 @@ from .verify import check_expects, describe_failures
 DONE = "done"
 REFUSED = "refused"
 FAILED = "failed"
+ABANDONED = "abandoned"
 
 
 @dataclass
@@ -46,15 +48,17 @@ class ServeResult:
 
 @dataclass
 class ServeCounters:
-    """推理期健康度：三个数，无 payload。
+    """推理期健康度：几个数，无 payload。
 
     这不是埋点，是监控——和服务的延迟/错误率同一层次。
+    `abandoned` 必须独立计数：它是"这类任务收不住"的信号，与"资产不好"无关。
     """
 
     tasks: int = 0
     done: int = 0
     refused: int = 0
     failed: int = 0
+    abandoned: int = 0
     postcondition_failures: int = 0
     aborted: int = 0
 
@@ -64,15 +68,17 @@ class ServeCounters:
             "refusal_rate": self.refused / n,
             "postcondition_failure_rate": self.postcondition_failures / n,
             "abort_rate": self.aborted / n,
+            "abandonment_rate": self.abandoned / n,
             "completion_rate": self.done / n,
         }
 
     def describe(self) -> str:
         r = self.rates()
         return (
-            f"tasks={self.tasks} 完成={self.done} 拒绝={self.refused} 失败={self.failed} | "
+            f"tasks={self.tasks} 完成={self.done} 拒绝={self.refused} "
+            f"失败={self.failed} 放弃={self.abandoned} | "
             f"拒绝率={r['refusal_rate']:.2f} Q失败率={r['postcondition_failure_rate']:.2f} "
-            f"中止率={r['abort_rate']:.2f}"
+            f"中止率={r['abort_rate']:.2f} 放弃率={r['abandonment_rate']:.2f}"
         )
 
 
@@ -104,7 +110,11 @@ class ServeRunner:
             return False, "no agent claims this task"
         return True, agent.id
 
-    def run(self, task: dict[str, Any]) -> ServeResult:
+    def run(
+        self,
+        task: dict[str, Any],
+        contract: TaskContract | None = None,
+    ) -> ServeResult:
         self.counters.tasks += 1
         state: dict[str, Any] = dict(task["state"])
         task_id = task["id"]
@@ -114,15 +124,15 @@ class ServeRunner:
             self.counters.refused += 1
             return ServeResult(task_id, REFUSED, 0, "no agent claims this task")
 
+        budget = contract.max_steps if contract is not None else self.max_steps
         assets = self.locked(agent)
         steps = 0
         for asset in assets.traverse(agent.route):
             if asset.action is None:
                 continue
-            if steps >= self.max_steps:
-                self.counters.aborted += 1
-                self.counters.failed += 1
-                return ServeResult(task_id, FAILED, steps, "step budget exhausted", agent.id)
+            if steps >= budget:
+                return self._abandon(task_id, steps, agent.id, state, contract,
+                                     "step budget exhausted")
 
             outcome = self.toolbox.call(asset.action, state)
             steps += 1
@@ -153,5 +163,23 @@ class ServeRunner:
                     f"route contract unmet: {describe_failures(failures)}", agent.id,
                 )
 
+        # 任务级验收：跑完了不等于做成了。没满足就如实记为"放弃"，不伪装成完成。
+        if contract is not None and not contract.satisfied(state):
+            return self._abandon(task_id, steps, agent.id, state, contract,
+                                 "acceptance unmet")
+
         self.counters.done += 1
         return ServeResult(task_id, DONE, steps, "", agent.id)
+
+    def _abandon(
+        self,
+        task_id: str,
+        steps: int,
+        agent_id: str,
+        state: dict[str, Any],
+        contract: TaskContract | None,
+        why: str,
+    ) -> ServeResult:
+        self.counters.abandoned += 1
+        detail = contract.describe_unmet(state) if contract is not None else "no contract"
+        return ServeResult(task_id, ABANDONED, steps, f"{why}: {detail}", agent_id)

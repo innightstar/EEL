@@ -49,17 +49,33 @@
 上面那三层是**运行时**的分解；模块上是另一个轴——**训练期与推理期的拆分**：
 
 ```
-kernel     （model · verify · tools）        P/Q 判定 + flow 执行，无测量
+kernel     （model · verify · task · tools）  P/Q 判定 + 契约 + flow 执行，无测量
    ↑
    ├── factory    （trace · ablation · runner · reuse · ledger · admission
-   │               · distill · conflicts · lifecycle · graph · closure · store）  训练期
-   └── agentset   （manifest · serve）                                          推理期
+   │               · distill · conflicts · lifecycle · graph · closure · store
+   │               · artifact）                                                    训练期
+   └── agentset   （manifest · serve）                                            推理期
 ```
 
 **依赖方向是单向的：`factory → kernel ← agentset`，工厂与产物之间零依赖。**
-这条不是命名品味，是可测的结构断言：`eel/serve.py` 只 import 四个内核模块，
+这条不是命名品味，是可测的结构断言：`eel/serve.py` 只 import 内核模块，
 有测试用 AST 扫它的 import 列表；包 `__init__` 不做 eager import，否则推理期会
 被迫加载工厂。
+
+### 三种存储，各管一件事
+
+| 存什么 | 读者 | 生命周期 | 位置 |
+|---|---|---|---|
+| **资产** | 机器 | 长期，可迭代 | git |
+| **trace** | 机器（归因/淘汰） | **训练期，可剪枝** | jsonl |
+| **artifact** | **人（接手/追溯/验收）** | 长期，**不可剪** | local / archive + 索引 |
+
+不对称之处：trace 训练完可以抽样丢弃，artifact 不能——人的追溯需求不可预测。
+
+归档策略是**默认本地 · 被引用即升级 · 失败/放弃强制归档**。第三条不能省：只归档
+"高价值"会系统性丢掉失败证据，而失败是反例的唯一来源，反例又是 `invalid_when`
+与准入 held-out 的输入——省掉它会让边界越写越松。
+
 
 ### 推理期剥什么、留什么
 
@@ -135,6 +151,7 @@ kernel     （model · verify · tools）        P/Q 判定 + flow 执行，无�
 | **M5 两层闭环** | ⬜ | 泛用层命中遥测 · 回流通道 · TTL 强制执行 |
 | **M6 训练回路** | ⬜ | 变异器（LLM 即变异器）· 退化训练 + 泄漏测试 · 创新配额 |
 | **M7 可交付** | ✅ | AgentSet manifest（锁定快照 · schema ABI）· serve 模式 · 三计数器 · 依赖方向测试 |
+| **M8 可交接** | ✅ | 任务契约（任务级 Q）· 四态终态（含 abandoned）· 产出物 local/archive · 证据包验收 |
 
 ## 二十一条已知失效模式
 

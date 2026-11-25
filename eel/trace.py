@@ -63,6 +63,8 @@ class TraceRecord:
     # 效应
     inputs_digest: str | None = None
     output_digest: str | None = None
+    # 结论本体在哪：digest 只能证明"没被换过"，读不到内容；可交接必须有 ref
+    artifact_ref: str | None = None
     effect_handles: list[str] = field(default_factory=list)
 
     # 后置条件（资产的 Q 部分）：让"工具假成功"与"误进"可见

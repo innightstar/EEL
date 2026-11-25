@@ -221,10 +221,10 @@ class TestServe(unittest.TestCase):
 class TestDependencyDirection(unittest.TestCase):
     """AgentSet 可独立部署 = serve 不依赖任何工厂模块。"""
 
-    KERNEL = {"manifest", "model", "tools", "verify"}
+    KERNEL = {"manifest", "model", "tools", "verify", "task"}
     FACTORY = {"trace", "ablation", "runner", "reuse", "ledger", "admission",
                "distill", "conflicts", "lifecycle", "graph", "closure", "store",
-               "evaluate"}
+               "evaluate", "artifact"}
 
     def test_serve_imports_only_kernel(self):
         imported = set(_imports_of(ROOT / "eel" / "serve.py"))
