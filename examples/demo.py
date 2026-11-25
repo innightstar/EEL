@@ -26,6 +26,7 @@ from eel.ablation import (  # noqa: E402
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
 from eel.distill import candidates, distill  # noqa: E402
+from eel.conflicts import check as check_conflicts, review_queue, stale_knowledge  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
     binding_report,
@@ -281,7 +282,28 @@ def main() -> None:
     print("  2. 带上反例——最值钱的出口不是'这条路有效'，而是'这几类必须区分'。")
     print("  3. 继承耐久性——源资产是 model_patch，知识也带短 TTL，否则怪癖永久存活。")
 
-    hr("9. trace 校验")
+    hr("9. 知识层的失效检测：过期与竞争性预测")
+    stored = store.load_knowledge()
+    report = check_conflicts(stored, assets)
+    print(f"  知识记录 {len(stored)} 条   过期: {len(report.stale)}   竞争性预测: {len(report.competing)}")
+    for line in report.describe().splitlines():
+        print("   ", line)
+    print()
+    print("  模拟一次资产改版（内存里把 flow.install 的版本 +1，不落盘）：")
+    original_version = assets["flow.install"].version
+    assets["flow.install"].version += 1
+    for finding in stale_knowledge(stored, assets):
+        print("   ", finding.describe())
+    assets["flow.install"].version = original_version
+    print()
+    print("  两类发现的处置不同：")
+    print("  - 过期（stale）：来源可精确判定 → 自动处理（标记 + 降权 + 重建），不占人的注意力")
+    print("  - 竞争性预测（competing）：无法自动裁决 → 进人工确认队列")
+    print("    原因是蒸馏丢掉了'这条主张发生在哪个决策点、在什么之后'的上下文，")
+    print("    于是'两条互斥主张'与'两个先后步骤'在文本上不可区分。")
+    print(f"  人工队列: {review_queue(report) or '空'}")
+
+    hr("10. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))

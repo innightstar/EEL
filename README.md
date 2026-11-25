@@ -1,5 +1,8 @@
 # EEL 复刻骨架（M0–M1）
 
+> 架构总览（一页纸）：[ARCHITECTURE.md](ARCHITECTURE.md)
+> 完整设计规格：[../EEL-复刻规格.md](../EEL-复刻规格.md)
+
 EEL = Experience **Evaluation** Layer，但它的实质不是记忆层，是**资产进化层**。
 
 三个动词：**创造**（变异出新资产）、**优化**（改好资产）、**淘汰**（把低价值资产移出热路径）。
