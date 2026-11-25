@@ -1,0 +1,37 @@
+{
+  "id": "route.repair-cache",
+  "kind": "route",
+  "entry": {
+    "all_of": [
+      "build == broken",
+      "cause == stale_cache"
+    ]
+  },
+  "why": {
+    "claim": "病因确认为缓存过期时，可以跳过诊断直接清缓存再重建",
+    "evidence": [
+      "episode:task-b"
+    ],
+    "hypothesis": "shortcut"
+  },
+  "action": null,
+  "expects": {
+    "build": "ok",
+    "tests": "pass"
+  },
+  "reads": [],
+  "writes": [],
+  "children": [
+    "flow.clear-cache",
+    "flow.rebuild",
+    "flow.tests"
+  ],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "origin": {
+    "task_class": "cache-repair",
+    "task_id": "task-b"
+  },
+  "version": 1,
+  "notes": "复用示范：它没有新造 rebuild / tests，而是把 dep-repair 类里那两条流重新组合进一条新路线。复用靠组合，不靠把资产改得更笼统。"
+}

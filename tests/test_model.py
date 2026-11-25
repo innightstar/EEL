@@ -81,6 +81,7 @@ class TestAssetSerialization(unittest.TestCase):
             "children": [],
             "safe_to_explore": False,
             "durability": "model_patch",
+            "origin": {},
             "version": 3,
             "notes": "n",
         }

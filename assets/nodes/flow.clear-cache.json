@@ -1,0 +1,34 @@
+{
+  "id": "flow.clear-cache",
+  "kind": "flow",
+  "entry": {},
+  "why": {
+    "claim": "当病因确认为缓存过期时，清缓存是唯一能把 build 推进到 fixed 的动作",
+    "evidence": [
+      "episode:task-b"
+    ],
+    "hypothesis": "cause"
+  },
+  "action": {
+    "tool": "clear_cache",
+    "args": {}
+  },
+  "expects": {
+    "build": "fixed"
+  },
+  "reads": [
+    "cause"
+  ],
+  "writes": [
+    "build"
+  ],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "origin": {
+    "task_class": "cache-repair",
+    "task_id": "task-b"
+  },
+  "version": 1,
+  "notes": "与 flow.install 是同一个'点'上的另一种流——两个点在流元模型里是不同的点，各自有独立的入口条件。"
+}

@@ -25,6 +25,10 @@
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 2,
+  "origin": {
+    "task_class": "dep-repair",
+    "task_id": "task-a"
+  },
+  "version": 3,
   "notes": "读并写同一个句柄——典型的状态机式流。"
 }

@@ -34,10 +34,12 @@ class RunResult:
     confidence: float
     deviation: bool
     used_assets: list[str] = field(default_factory=list)
+    validated: list[str] = field(default_factory=list)  # 后置条件成立的资产
     state: dict[str, Any] = field(default_factory=dict)
     trace_path: Path | None = None
     outcome: Outcome | None = None
     route: str | None = None
+    task_class: str = "unknown"
 
 
 class ExploreAgent:
@@ -65,6 +67,8 @@ class ExploreAgent:
             return "install"
         if cause == "stale_cache":
             return "clear_cache"
+        if cause == "dep_conflict":
+            return "resolve"
         return "inspect"
 
 
@@ -137,8 +141,10 @@ class Runner:
 
         steps = 0
         used: list[str] = []
+        validated: list[str] = []
         deviation = False
         seq = 0
+        task_class = str(task.get("task_class", "unknown"))
 
         # ---- 第 1 级：进路判定 ----
         matched = self.assets.candidate_routes(
@@ -162,6 +168,9 @@ class Runner:
                 pc_ok, pc_fail = (
                     check_expects(asset.expects, state) if asset.expects else (True, {})
                 )
+                # 只有 Q 成立才算"验证通过"——复用证据的计数口径就是它
+                if asset.expects and pc_ok:
+                    validated.append(asset.id)
                 self._emit(
                     tracer,
                     task_id=task_id,
@@ -264,6 +273,9 @@ class Runner:
                         )
                     )
                     seq += 1
+                else:
+                    # 路线级后置条件成立且任务完成 → 这条路线在本任务类上被验证
+                    validated.append(route)
 
         # ---- 第 2 级：自由探索 ----
         if not task_done(state):
@@ -308,10 +320,12 @@ class Runner:
             confidence=evaluated.confidence,
             deviation=deviation,
             used_assets=used,
+            validated=validated,
             state=state,
             trace_path=trace_path,
             outcome=evaluated,
             route=route,
+            task_class=task_class,
         )
 
     # ------------------------------------------------------------------

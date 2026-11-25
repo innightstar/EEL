@@ -185,6 +185,7 @@ class Asset:
     children: list[str] = field(default_factory=list)
     safe_to_explore: bool = True
     durability: Durability = Durability.INVARIANT
+    origin: dict[str, str] = field(default_factory=dict)  # {task_class, task_id}
     version: int = 1
     notes: str = ""
 
@@ -203,6 +204,7 @@ class Asset:
             "children": list(self.children),
             "safe_to_explore": self.safe_to_explore,
             "durability": self.durability.value,
+            "origin": dict(self.origin),
             "version": self.version,
             "notes": self.notes,
         }
@@ -222,6 +224,7 @@ class Asset:
             children=list(raw.get("children", [])),
             safe_to_explore=bool(raw.get("safe_to_explore", True)),
             durability=Durability(raw.get("durability", "invariant")),
+            origin=dict(raw.get("origin") or {}),
             version=int(raw.get("version", 1)),
             notes=raw.get("notes", ""),
         )

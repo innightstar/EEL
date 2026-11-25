@@ -22,8 +22,13 @@ from eel.tools import demo_toolbox  # noqa: E402
 
 NODES = ROOT / "assets" / "nodes"
 
-TASK_A = {"id": "task-a", "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"}}
-TASK_B = {"id": "task-b", "state": {"repo": "demo", "build": "broken", "cause": "stale_cache"}}
+TASK_A = {"id": "task-a", "task_class": "dep-repair",
+          "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"}}
+TASK_B = {"id": "task-b", "task_class": "cache-repair",
+          "state": {"repo": "demo", "build": "broken", "cause": "stale_cache"}}
+# dep_conflict 只有过松的 route.fix-generic 会匹配 → 误进样本
+TASK_C = {"id": "task-c", "task_class": "conflict-repair",
+          "state": {"repo": "demo", "build": "broken", "cause": "dep_conflict"}}
 
 
 def _workdir() -> Path:
@@ -67,14 +72,14 @@ class TestRunner(unittest.TestCase):
         self.assertFalse(routed.deviation)
 
     def test_loose_precondition_causes_deviation(self):
-        res = self.runner.run(TASK_B, seed=0)
+        res = self.runner.run(TASK_C, seed=0)
         self.assertTrue(res.success)
         self.assertTrue(res.deviation, "过松的入口条件应当产生 deviation 标记")
         self.assertEqual(res.route, "route.fix-generic")
 
     def test_route_wins_by_specificity(self):
-        res = self.runner.run(TASK_A, seed=0)
-        self.assertEqual(res.route, "route.repair-missing-dep")
+        self.assertEqual(self.runner.run(TASK_A, seed=0).route, "route.repair-missing-dep")
+        self.assertEqual(self.runner.run(TASK_B, seed=0).route, "route.repair-cache")
 
 
 class TestAblation(unittest.TestCase):
@@ -106,7 +111,7 @@ class TestAblation(unittest.TestCase):
             model_version="test",
             asset_set_commit="test",
         )
-        floor = noise_floor(runner, TASK_B, repeats=8)
+        floor = noise_floor(runner, TASK_C, repeats=8)
         self.assertGreater(floor.summary.std_steps, 0.0)
 
     def test_load_bearing_asset_is_kept(self):
@@ -118,8 +123,8 @@ class TestAblation(unittest.TestCase):
         self.assertIn("省步", reason)
 
     def test_useless_route_goes_cold(self):
-        floor = noise_floor(self.runner, TASK_B, repeats=4)
-        pa = paired_ablation(self.runner, TASK_B, "route.fix-generic", repeats=4)
+        floor = noise_floor(self.runner, TASK_C, repeats=4)
+        pa = paired_ablation(self.runner, TASK_C, "route.fix-generic", repeats=4)
         action, _ = verdict(pa, floor)
         self.assertEqual(pa.mean_delta_steps, 1.0)
         self.assertEqual(action, "cold")

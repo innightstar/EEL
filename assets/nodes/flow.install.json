@@ -25,6 +25,10 @@
   "children": [],
   "safe_to_explore": true,
   "durability": "invariant",
-  "version": 2,
+  "origin": {
+    "task_class": "dep-repair",
+    "task_id": "task-a"
+  },
+  "version": 3,
   "notes": "最小资产 = 点 + 入口条件 + 流 + 后置条件。写入 build 句柄，rebuild / tests 是它的效应消费者但不在调用闭包里。"
 }

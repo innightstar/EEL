@@ -83,6 +83,14 @@ def _rebuild(state: dict[str, Any], args: dict[str, Any]) -> StepOutcome:
     return StepOutcome(ok=True, note="build ok")
 
 
+def _resolve(state: dict[str, Any], args: dict[str, Any]) -> StepOutcome:
+    """手工解决依赖冲突——目前只有探索段会用，所以是"未沉淀的原料"。"""
+    if state.get("cause") != "dep_conflict":
+        return StepOutcome(ok=False, note=f"resolve irrelevant for cause={state.get('cause')}")
+    state["build"] = "fixed"
+    return StepOutcome(ok=True, note="dependency conflict resolved")
+
+
 def _run_tests(state: dict[str, Any], args: dict[str, Any]) -> StepOutcome:
     if state.get("build") != "ok":
         return StepOutcome(ok=False, note="cannot test: build not ok")
@@ -95,6 +103,7 @@ def demo_toolbox() -> Toolbox:
     box.register("inspect", _inspect)
     box.register("install", _install)
     box.register("clear_cache", _clear_cache)
+    box.register("resolve", _resolve)
     box.register("rebuild", _rebuild)
     box.register("run_tests", _run_tests)
     return box

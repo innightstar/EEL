@@ -26,6 +26,13 @@ from eel.ablation import (  # noqa: E402
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
+from eel.reuse import (  # noqa: E402
+    binding_report,
+    describe,
+    reuse_ledger,
+    single_context,
+    transferable,
+)
 from eel.store import AssetStore  # noqa: E402
 from eel.tools import StepOutcome, demo_toolbox  # noqa: E402
 from eel.trace import read_trace  # noqa: E402
@@ -33,8 +40,21 @@ from eel.trace import read_trace  # noqa: E402
 
 RUN_DIR = ROOT / "runs"
 
-TASK_A = {"id": "task-a", "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"}}
-TASK_B = {"id": "task-b", "state": {"repo": "demo", "build": "broken", "cause": "stale_cache"}}
+TASK_A = {
+    "id": "task-a",
+    "task_class": "dep-repair",
+    "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"},
+}
+TASK_B = {
+    "id": "task-b",
+    "task_class": "cache-repair",
+    "state": {"repo": "demo", "build": "broken", "cause": "stale_cache"},
+}
+TASK_C = {
+    "id": "task-c",
+    "task_class": "conflict-repair",
+    "state": {"repo": "demo", "build": "broken", "cause": "dep_conflict"},
+}
 
 
 def hr(title: str) -> None:
@@ -121,21 +141,20 @@ def main() -> None:
         asset_set_commit=commit,
     )
 
-    hr("3. 跑两个任务：一个是干净命中，一个是误进")
-    for task in (TASK_A, TASK_B):
+    hr("3. 跑三个任务：两个干净命中，一个误进")
+    for task in (TASK_A, TASK_B, TASK_C):
         res = runner.run(task, seed=0)
-        print(f"{task['id']}  cause={task['state']['cause']}")
+        print(f"{task['id']}  class={res.task_class}  cause={task['state']['cause']}")
         print(f"  命中路线: {res.route}")
         print(f"  成功={res.success}  步数={res.steps}  deviation={res.deviation}  "
               f"置信={res.confidence:.2f}")
         print(f"  命中资产: {res.used_assets}")
+        print(f"  验证通过(后置条件成立): {res.validated}")
         print(f"  trace: {res.trace_path.relative_to(ROOT)}")
 
     print()
-    print("  task-b 的 deviation 记录（误进的唯一可见痕迹）：")
-    records = read_trace(
-        sorted(RUN_DIR.glob("task-b-*.jsonl"))[-1]
-    )
+    print("  task-c 的 deviation 记录（误进的唯一可见痕迹）：")
+    records = read_trace(sorted(RUN_DIR.glob("task-c-*.jsonl"))[-1])
     for rec in records:
         if rec.deviation:
             print(f"    seq={rec.seq} reason={rec.deviation_reason!r}")
@@ -145,7 +164,7 @@ def main() -> None:
     print("  所以 precondition 必须显式化，并把入口判定依据写进 trace。")
 
     hr("4. 噪声地板：空消融（什么都不删，重跑）")
-    for task in (TASK_A, TASK_B):
+    for task in (TASK_A, TASK_C):
         floor = noise_floor(runner, task, repeats=6)
         print(f"{task['id']}  {floor.describe()}")
         print(f"  步数分布均值={floor.summary.mean_steps:.2f}  成功率={floor.summary.success_rate:.2f}")
@@ -167,7 +186,7 @@ def main() -> None:
     cases = [
         (TASK_A, "flow.install", "承重资产：删掉后要回退到探索"),
         (TASK_A, "flow.tests", "边缘资产：删掉后探索会补上，几乎无差"),
-        (TASK_B, "route.fix-generic", "过松的路线：误进，白走一步"),
+        (TASK_C, "route.fix-generic", "过松的路线：误进，白走一步"),
     ]
     for task, aid, label in cases:
         floor = noise_floor(measure, task, repeats=6)
@@ -185,7 +204,7 @@ def main() -> None:
     print("  加权求和会允许'质量换成本'，而那正是资产系统最危险的收敛方向。")
 
     hr("6. 零归因淘汰：死资产扫描（只需要 usage 计数）")
-    batch = [TASK_A, TASK_B, TASK_A, TASK_B, TASK_A]
+    batch = [TASK_A, TASK_B, TASK_C, TASK_A, TASK_B, TASK_C]
     results = runner.run_batch(batch, seed0=100)
     sweep = dead_asset_sweep(assets, results)
     print(f"批量 {len(batch)} 个任务，命中总步数 {sum(r.steps for r in results)}")
@@ -197,7 +216,36 @@ def main() -> None:
     print("  注意 flow.inspect 也出现在'未命中'里：它只在探索段被自发调用，")
     print("  而探索段不挂资产（asset_id=None）——这正是'探索段是待沉淀的原料'。")
 
-    hr("7. trace 校验")
+    hr("7. 复用账本：解耦是被测出来的，不是被声明的")
+    ledger = reuse_ledger(assets, results)
+    print(describe(ledger))
+    print()
+    print("  origin = 它从哪个任务类来；validated_on = 后置条件在哪些类上真的成立；")
+    print("  transfer = validated_on - {origin}，即跨类复用证据。")
+    print()
+    print("  cross-context :", transferable(assets, results))
+    print("  single-context:", single_context(assets, results))
+    print()
+    print("  关键点：")
+    print("  1. flow.rebuild / flow.tests 被 route.repair-cache 重新组合进 cache-repair 类，")
+    print("     所以它们获得了跨类证据——复用靠**组合**，不靠把资产改得更笼统。")
+    print("  2. flow.install 只在 dep-repair 类验证过。它不是坏资产，只是**未知**是否可复用。")
+    print("     账本的作用是让这个区别可见，而不是惩罚窄资产。")
+    print("  3. 探索段不挂 asset_id，所以它做对的事**不累积复用证据**。")
+    print("     复用只能靠主动在新任务类上评估，被动观察不算数。")
+    print()
+    print("  绑定检查（把目标环境暴露的状态喂进来，看哪些资产绑不上）：")
+    full_env = {"repo": "demo", "build": "broken", "cause": "missing_dep",
+                "cause_known": True, "tests": "unknown"}
+    print(f"    完整环境 {sorted(full_env)} → {binding_report(assets, full_env) or '全部可绑定'}")
+    thin_env = {"repo": "demo", "build": "broken"}
+    thin_missing = binding_report(assets, thin_env)
+    print(f"    缺 cause 的环境 {sorted(thin_env)}：")
+    for aid, handles in thin_missing.items():
+        print(f"      {aid}: 缺 {handles}")
+    print("    —— 这就是'状态句柄耦合'：只读 cause 的资产无法绑到不暴露 cause 的环境。")
+
+    hr("8. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))
@@ -214,7 +262,8 @@ def main() -> None:
 
     hr("小结")
     print("M0 已具备：流元模型 / git 事实源 / 完备 trace / 图投影 / 引用完整性门禁")
-    print("M1 已具备：效应闭包 / 空消融噪声地板 / 配对消融 / 字典序裁决")
+    print("M1 已具备：效应闭包 / 空消融噪声地板 / 配对消融 / 字典序裁决 / 后置条件")
+    print("M1.5 已具备：why / expects 三元组 / 复用账本 / 句柄绑定检查")
     print("下一步 (M2+)：跨任务聚合、held-out 置换准入、冷路径与回温、权重网络")
 
 
