@@ -33,6 +33,7 @@ M0（骨架）与 M1（可复现性）的**承重部分**。这三件最无聊�
 | `eel/task.py` | **任务契约** | 任务就是一个资产 `{P} task {Q}`：intent 不可变、acceptance 可判定、budget 判不收敛 |
 | `eel/artifact.py` | **产出物层** | 默认本地 · 被引用即升级 · 失败/放弃强制归档；验收 = 断言 + 证据 + 未被替换 |
 | `eel/cost.py` | **上下文面积** | 成本 = Σ 每步上下文长度；`notes`/`why` 不计入（否则会鼓励把文档优化掉） |
+| `eel/specialize.py` | **特化就绪度** | 探索占比是**硬门槛**：路线之外还在兜底就不能冻结；只编译 READY |
 
 **模块分组与依赖方向**（`factory → kernel ← agentset`，工厂与产物零依赖）：
 
@@ -121,7 +122,8 @@ python -m unittest discover -s tests -t . -v
 11. **AgentSet**：2 个专职 Agent 各自锁定 4 个资产；推理期 task-a/b 完成 3 步、task-c 拒绝；**训练模式 27 条 trace vs 推理模式 0 条**；加一个过松 Agent 后多重认领率 0.00 → 0.33（边界重叠被实测抓到）
 12. **任务契约与产出物**：`done` 需要断言 + 证据齐备；需求超出路线能力时记 `abandoned`（放弃率 0.50），不伪装成完成；归档 = 默认本地 + 引用升级 + **失败/放弃强制**（`stats: total=2 archive=2 forced=1`）
 13. **委派**：同一任务（携带 2104 token 日志）直做面积 6475、步数 3；委派后面积 2342、步数 3 —— **面积 -64%，步数不变**。切片规格就是资产的 `reads`，不需要新 schema
-14. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
+14. **特化就绪度**：`route.repair-cache` / `route.repair-missing-dep` READY（探索 0%、实例 3）；`fix-generic` / `heavy-repair` / `legacy` 全部 blocked（从未命中）。只编译 READY 的两条
+15. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
 
 ## 复用：解耦是被测出来的，不是被声明的
 
