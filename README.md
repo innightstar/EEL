@@ -120,7 +120,8 @@ python -m unittest discover -s tests -t . -v
 10. **M2**：跨运行账本（8 单元 / 24 次验证）· 准入闸门（更慢的候选 reject、更快的 accept）· 冷路径状态机（hot 1 / cold 2 / retired 1 → 回温后 hot 2 / retired 2）
 11. **AgentSet**：2 个专职 Agent 各自锁定 4 个资产；推理期 task-a/b 完成 3 步、task-c 拒绝；**训练模式 27 条 trace vs 推理模式 0 条**；加一个过松 Agent 后多重认领率 0.00 → 0.33（边界重叠被实测抓到）
 12. **任务契约与产出物**：`done` 需要断言 + 证据齐备；需求超出路线能力时记 `abandoned`（放弃率 0.50），不伪装成完成；归档 = 默认本地 + 引用升级 + **失败/放弃强制**（`stats: total=2 archive=2 forced=1`）
-12. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
+13. **委派**：同一任务（携带 2104 token 日志）直做面积 6475、步数 3；委派后面积 2342、步数 3 —— **面积 -64%，步数不变**。切片规格就是资产的 `reads`，不需要新 schema
+14. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
 
 ## 复用：解耦是被测出来的，不是被声明的
 

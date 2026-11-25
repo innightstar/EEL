@@ -1,0 +1,42 @@
+{
+  "id": "flow.delegate-repair",
+  "kind": "flow",
+  "entry": {},
+  "why": {
+    "claim": "修复这一步是自包含的：只要病因、仓库和当前构建状态就够，不需要上层的构建日志",
+    "evidence": [
+      "episode:task-big"
+    ],
+    "reasoning": "大日志只在定位病因时需要一次；修复与验证只依赖 cause/build，所以可以把上下文切片后整体委派",
+    "hypothesis": "shortcut"
+  },
+  "action": {
+    "tool": "delegate",
+    "args": {
+      "route": "route.repair-missing-dep"
+    }
+  },
+  "expects": {
+    "build": "ok",
+    "tests": "pass"
+  },
+  "reads": [
+    "repo",
+    "build",
+    "cause"
+  ],
+  "writes": [
+    "build",
+    "tests"
+  ],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "origin": {
+    "task_class": "dep-repair",
+    "task_id": "task-big"
+  },
+  "invalid_when": [],
+  "version": 1,
+  "notes": "委派流：reads 就是子代理的上下文切片规格。上层的大日志不在切片里，所以子代理每步都不用为它付费。"
+}

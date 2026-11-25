@@ -27,6 +27,7 @@ from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
 from eel.admission import gate, replace_asset  # noqa: E402
 from eel.artifact import ArtifactStore, verify_acceptance  # noqa: E402
+from eel.cost import value_tokens  # noqa: E402
 from eel.distill import candidates, distill  # noqa: E402
 from eel.conflicts import check as check_conflicts, review_queue, stale_knowledge  # noqa: E402
 from eel.lifecycle import Lifecycle  # noqa: E402
@@ -467,7 +468,35 @@ def main() -> None:
     print()
     print("  —— 只归档'高价值'会系统性丢掉失败证据，而失败是反例的唯一来源。")
 
-    hr("13. trace 校验")
+    hr("13. 委派：把面积从 n² 压回 n")
+    big_log = "构建日志行 " * 400  # 一个"很大但只用一次"的上下文
+    task_big = {
+        "id": "task-big",
+        "task_class": "dep-repair",
+        "state": {"repo": "demo", "build": "broken", "cause": "missing_dep",
+                  "big_log": True, "log_blob": big_log},
+    }
+    print(f"  任务携带大日志: {len(big_log)} 字符 ≈ "
+          f"{value_tokens({'log_blob': big_log})} token")
+    print()
+
+    direct = measure.run(task_big, seed=0, disabled=frozenset({"route.heavy-repair"}))
+    delegated = measure.run(task_big, seed=0)
+    print("  直做（在父上下文里逐步做）:")
+    print(f"    route={direct.route}  步数={direct.steps}  面积={direct.area}")
+    print("  委派（子代理只看 reads 切片）:")
+    print(f"    route={delegated.route}  步数={delegated.steps}  面积={delegated.area}")
+    ratio = delegated.area / max(direct.area, 1)
+    print(f"    → 面积比 {ratio:.2f}×，省下 {(1 - ratio) * 100:.0f}%")
+    print()
+    print("  为什么能省：直做时每一步都带着那坨日志（面积随步数累积）；")
+    print("  委派时父层只付一次，子代理在 {repo, build, cause} 的切片上工作。")
+    print("  切片规格就是资产自己的 reads——不需要新的 schema。")
+    print()
+    print("  代价：子代理看不到父层上下文，切片必须写准。漏一个句柄，")
+    print("  子任务会在信息不全的情况下'成功'——这比失败更危险。")
+
+    hr("14. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import random
+import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,9 @@ from .verify import check_expects, describe_failures
 
 
 MAX_STEPS_DEFAULT = 12
+
+# 委派：动作名约定。args.route 指定子路由；reads 就是子代理的上下文切片规格。
+DELEGATE_TOOL = "delegate"
 
 
 @dataclass
@@ -139,12 +143,17 @@ class Runner:
         task_id = task["id"]
         state: dict[str, Any] = dict(task["state"])
         rng = random.Random(seed)
-        trace_path = self.run_dir / f"{task_id}-s{seed}-{uuid.uuid4().hex[:6]}.jsonl"
+        # 任务 id 可能带路径分隔符或冒号（委派子任务就是 `父::子`），
+        # 直接拿来当文件名在 Windows 上会 OSError，所以要净化。
+        safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "-", task_id)
+        trace_path = self.run_dir / f"{safe_id}-s{seed}-{uuid.uuid4().hex[:6]}.jsonl"
         tracer = Tracer(trace_path)
 
         steps = 0
         area = 0          # 上下文面积 = Σ 每步上下文长度
-        history = 0       # 累积历史（不隔离时它会一直长，这才是长任务的真实成本）
+        # 初始上下文就是任务本身（需求 + 现场）。它每一步都要被带上——这正是
+        # 委派能省的东西：子代理只看 reads 声明的切片，不看这一坨。
+        history = value_tokens(state)
         used: list[str] = []
         validated: list[str] = []
         deviation = False
@@ -167,12 +176,48 @@ class Runner:
                     continue
                 before = {k: state.get(k) for k in asset.reads}
                 state_before = value_tokens(state)
-                # 这一步看到的上下文 = 指令 + 累积历史
-                ctx = instruction_tokens(asset) + history
-                area += ctx
-                outcome = self.toolbox.call(asset.action, state)
-                history += max(0, value_tokens(state) - state_before)
-                steps += 1
+
+                if asset.action.tool == DELEGATE_TOOL:
+                    # 委派：父层**付一次**自己的上下文（要拿它做委派决策），
+                    # 然后交接——之后父上下文收缩为子代理回传的结果。
+                    # 子代理只看 reads 切片，历史归零。
+                    slice_state = {h: state[h] for h in asset.reads if h in state}
+                    ctx = instruction_tokens(asset) + history
+                    area += ctx
+                    child = Runner(
+                        self.assets,
+                        self.toolbox,
+                        agent=self.agent,
+                        run_dir=self.run_dir,
+                        model_version=self.model_version,
+                        asset_set_commit=self.asset_set_commit,
+                        evaluator_version=self.evaluator_version,
+                    )
+                    sub_res = child.run(
+                        {"id": f"{task_id}::{asset.id}", "state": slice_state,
+                         "task_class": task_class},
+                        disabled=disabled, seed=seed, max_steps=max_steps,
+                    )
+                    area += sub_res.area          # 子上下文是真实成本，照计
+                    steps += sub_res.steps
+                    used.extend(sub_res.used_assets)
+                    validated.extend(sub_res.validated)
+                    for h in asset.writes:        # 只回传契约声明的句柄
+                        if h in sub_res.state:
+                            state[h] = sub_res.state[h]
+                    # 交接后父上下文收缩为结果摘要，而不是继续背负原来的大状态
+                    history = value_tokens({h: state.get(h) for h in asset.writes})
+                    outcome_ok = sub_res.success
+                    outcome_note = "delegated"
+                else:
+                    # 这一步看到的上下文 = 指令 + 累积历史
+                    ctx = instruction_tokens(asset) + history
+                    area += ctx
+                    outcome = self.toolbox.call(asset.action, state)
+                    history += max(0, value_tokens(state) - state_before)
+                    steps += 1
+                    outcome_ok = outcome.ok
+                    outcome_note = outcome.note
                 used.append(asset.id)
                 # 后置条件：工具说 ok 不等于效应发生了。这是 Q 的存在理由。
                 pc_ok, pc_fail = (
@@ -194,17 +239,17 @@ class Runner:
                     entry_basis=basis,
                     before=before,
                     after={k: state.get(k) for k in asset.writes},
-                    outcome=outcome.ok,
+                    outcome=bool(outcome_ok),
                     postcondition_ok=pc_ok if asset.expects else None,
                     postcondition_detail=pc_fail,
                     context_tokens=ctx,
                 )
                 seq += 1
-                if not outcome.ok or not pc_ok:
+                if not outcome_ok or not pc_ok:
                     deviation = True
                     reason = (
-                        f"flow failed: {outcome.note}"
-                        if not outcome.ok
+                        f"flow failed: {outcome_note}"
+                        if not outcome_ok
                         else f"postcondition unmet: {describe_failures(pc_fail)}"
                     )
                     tracer.emit(

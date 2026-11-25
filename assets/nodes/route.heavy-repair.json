@@ -1,0 +1,33 @@
+{
+  "id": "route.heavy-repair",
+  "kind": "route",
+  "entry": {
+    "all_of": [
+      "build == broken",
+      "cause == missing_dep",
+      "big_log"
+    ]
+  },
+  "why": {
+    "claim": "当任务携带很大的构建日志时，把修复整体委派出去比在父上下文里逐步做更省上下文",
+    "evidence": [],
+    "reasoning": "父上下文里每一步都要带着大日志；委派后子代理只在切片上工作，日志只被父层付一次",
+    "hypothesis": "shortcut"
+  },
+  "action": null,
+  "expects": {
+    "build": "ok",
+    "tests": "pass"
+  },
+  "reads": [],
+  "writes": [],
+  "children": [
+    "flow.delegate-repair"
+  ],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "origin": {},
+  "invalid_when": [],
+  "version": 1,
+  "notes": "带 big_log 标志时优先选它（条件更具体）：一条委派流顶掉三步直做。"
+}
