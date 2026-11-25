@@ -15,6 +15,7 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from .cost import MIN_AREA_RELATIVE
 from .model import AssetKind, AssetSet
 from .runner import RunResult, Runner
 
@@ -26,6 +27,8 @@ class Summary:
     mean_steps: float
     std_steps: float
     mean_confidence: float
+    mean_area: float = 0.0      # 上下文面积均值：比步数更真的成本
+    std_area: float = 0.0
 
     def to_dict(self) -> dict[str, float]:
         return {
@@ -34,6 +37,8 @@ class Summary:
             "mean_steps": self.mean_steps,
             "std_steps": self.std_steps,
             "mean_confidence": self.mean_confidence,
+            "mean_area": self.mean_area,
+            "std_area": self.std_area,
         }
 
 
@@ -43,12 +48,15 @@ def summarize(results: Iterable[RunResult]) -> Summary:
         return Summary(0, 0.0, 0.0, 0.0, 0.0)
     succ = [1.0 if r.success else 0.0 for r in runs]
     steps = [float(r.steps) for r in runs]
+    areas = [float(r.area) for r in runs]
     return Summary(
         n=len(runs),
         success_rate=sum(succ) / len(succ),
         mean_steps=sum(steps) / len(steps),
         std_steps=statistics.pstdev(steps) if len(steps) > 1 else 0.0,
         mean_confidence=sum(r.confidence for r in runs) / len(runs),
+        mean_area=sum(areas) / len(areas),
+        std_area=statistics.pstdev(areas) if len(areas) > 1 else 0.0,
     )
 
 
@@ -57,19 +65,21 @@ class NoiseFloor:
     summary: Summary
     steps_tolerance: float
     success_tolerance: float
+    area_tolerance: float = 1e-9
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "summary": self.summary.to_dict(),
             "steps_tolerance": self.steps_tolerance,
             "success_tolerance": self.success_tolerance,
+            "area_tolerance": self.area_tolerance,
         }
 
     def describe(self) -> str:
         s = self.summary
         return (
-            f"噪声地板: 步数 σ={s.std_steps:.2f} (容忍 {self.steps_tolerance:.2f}), "
-            f"成功率 σ={self.success_tolerance:.2f}"
+            f"噪声地板: 面积 σ={s.std_area:.1f} (容忍 {self.area_tolerance:.1f}), "
+            f"步数 σ={s.std_steps:.2f}, 成功率 σ={self.success_tolerance:.2f}"
         )
 
 
@@ -90,6 +100,11 @@ def noise_floor(
         summary=summary,
         steps_tolerance=max(summary.std_steps, 1e-9),
         success_tolerance=0.0 if all_same else 0.5,
+        area_tolerance=max(
+            summary.std_area,
+            MIN_AREA_RELATIVE * max(summary.mean_area, 1.0),
+            1e-9,
+        ),
     )
 
 
@@ -101,6 +116,7 @@ class PairedAblation:
     mean_delta_steps: float          # base - ablated，正数表示删掉它更费步
     mean_delta_success: float        # base - ablated，正数表示删掉它质量下降
     n_pairs: int
+    mean_delta_area: float = 0.0     # base - ablated，正数表示删掉它更费上下文
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,6 +125,7 @@ class PairedAblation:
             "ablated": self.ablated.to_dict(),
             "mean_delta_steps": self.mean_delta_steps,
             "mean_delta_success": self.mean_delta_success,
+            "mean_delta_area": self.mean_delta_area,
             "n_pairs": self.n_pairs,
         }
 
@@ -128,6 +145,7 @@ def paired_ablation(
         base.append(runner.run(task, seed=seed))
         ablated.append(runner.run(task, disabled=frozenset({asset_id}), seed=seed))
     d_steps = [b.steps - a.steps for b, a in zip(base, ablated)]
+    d_area = [b.area - a.area for b, a in zip(base, ablated)]
     d_succ = [
         (1.0 if b.success else 0.0) - (1.0 if a.success else 0.0)
         for b, a in zip(base, ablated)
@@ -139,6 +157,7 @@ def paired_ablation(
         mean_delta_steps=sum(d_steps) / len(d_steps) if d_steps else 0.0,
         mean_delta_success=sum(d_succ) / len(d_succ) if d_succ else 0.0,
         n_pairs=len(d_steps),
+        mean_delta_area=sum(d_area) / len(d_area) if d_area else 0.0,
     )
 
 
@@ -148,17 +167,29 @@ def verdict(
 ) -> tuple[str, str]:
     """字典序裁决：质量不掉是约束，成本更低是目标。
 
+    成本优先用**上下文面积**，步数只在面积数据缺失时（旧 trace）作为代理。
+    原因：`3 步 × 8k` 比 `5 步 × 2k` 更贵，但按步数看前者更优——步数会把
+    "把全部背景一次注入"的假优化记成收益。
+
     返回 (动作, 理由)，动作为 keep / cold / revert。
     """
     d_succ = result.mean_delta_success
     d_steps = result.mean_delta_steps
+    d_area = result.mean_delta_area
     succ_tol = max(floor.success_tolerance, 1e-9)
     step_tol = max(floor.steps_tolerance, 1e-9)
+    area_tol = max(getattr(floor, "area_tolerance", 0.0), 1e-9)
 
     if d_succ > succ_tol:
         return "keep", f"消融后质量下降 (Δ={d_succ:+.2f}) → 资产承重"
     if d_succ < -succ_tol:
         return "revert", f"消融后质量反而上升 (Δ={d_succ:+.2f}) → 资产有害"
+
+    # 面积优先；两条都算不出差异时再退回步数
+    if abs(d_area) > area_tol:
+        if d_area < 0:
+            return "keep", f"删掉更费上下文 (Δ面积={d_area:+.1f}) → 资产有效省面积"
+        return "cold", f"质量不掉但删掉更省上下文 (Δ面积={d_area:+.1f}) → 资产无用"
     if d_steps < -step_tol:
         return "keep", f"删掉更慢 (Δ步={d_steps:+.2f}) → 资产有效省步"
     if d_steps > step_tol:
@@ -172,6 +203,7 @@ def summarize_step_and_cost_tradeoff(
     """给人看的对照：质量与成本分别怎么变。禁止合成单一总分会。"""
     return (
         f"质量 {base.success_rate:.2f} → {ablated.success_rate:.2f} | "
+        f"面积 {base.mean_area:.0f} → {ablated.mean_area:.0f} | "
         f"步数 {base.mean_steps:.2f} → {ablated.mean_steps:.2f}"
     )
 

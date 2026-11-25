@@ -53,7 +53,7 @@ kernel     （model · verify · task · tools）  P/Q 判定 + 契约 + flow �
    ↑
    ├── factory    （trace · ablation · runner · reuse · ledger · admission
    │               · distill · conflicts · lifecycle · graph · closure · store
-   │               · artifact）                                                    训练期
+   │               · artifact · cost）                                              训练期
    └── agentset   （manifest · serve）                                            推理期
 ```
 

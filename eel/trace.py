@@ -71,6 +71,9 @@ class TraceRecord:
     postcondition_ok: bool | None = None
     postcondition_detail: dict[str, Any] = field(default_factory=dict)
 
+    # 这一步的上下文长度（估算 token）。面积 = Σ 该字段，是比步数更真的成本
+    context_tokens: int = 0
+
     # 结果与置信
     outcome: str | None = None            # ok / fail / unknown
     confidence: float | None = None

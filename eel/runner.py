@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .cost import BASE_PER_STEP, instruction_tokens, text_tokens, value_tokens
 from .evaluate import Outcome, evaluate, task_done
 from .model import Action, Asset, AssetKind, AssetSet
 from .tools import Toolbox, digest
@@ -33,6 +34,7 @@ class RunResult:
     steps: int
     confidence: float
     deviation: bool
+    area: int = 0  # 上下文面积（估算 token），比步数更真的成本
     used_assets: list[str] = field(default_factory=list)
     validated: list[str] = field(default_factory=list)  # 后置条件成立的资产
     state: dict[str, Any] = field(default_factory=dict)
@@ -141,6 +143,8 @@ class Runner:
         tracer = Tracer(trace_path)
 
         steps = 0
+        area = 0          # 上下文面积 = Σ 每步上下文长度
+        history = 0       # 累积历史（不隔离时它会一直长，这才是长任务的真实成本）
         used: list[str] = []
         validated: list[str] = []
         deviation = False
@@ -162,7 +166,12 @@ class Runner:
                 if asset.action is None:
                     continue
                 before = {k: state.get(k) for k in asset.reads}
+                state_before = value_tokens(state)
+                # 这一步看到的上下文 = 指令 + 累积历史
+                ctx = instruction_tokens(asset) + history
+                area += ctx
                 outcome = self.toolbox.call(asset.action, state)
+                history += max(0, value_tokens(state) - state_before)
                 steps += 1
                 used.append(asset.id)
                 # 后置条件：工具说 ok 不等于效应发生了。这是 Q 的存在理由。
@@ -188,6 +197,7 @@ class Runner:
                     outcome=outcome.ok,
                     postcondition_ok=pc_ok if asset.expects else None,
                     postcondition_detail=pc_fail,
+                    context_tokens=ctx,
                 )
                 seq += 1
                 if not outcome.ok or not pc_ok:
@@ -282,7 +292,13 @@ class Runner:
         if not task_done(state):
             while steps < max_steps and not task_done(state):
                 tool = self.agent.next_tool(state, rng)
+                state_before = value_tokens(state)
+                # 探索不知道自己要读什么，保守按全量状态计入——否则会得出
+                # "探索比走路线更省上下文"这种反直觉且错误的结论
+                ctx = BASE_PER_STEP + text_tokens(tool) + value_tokens(state) + history
+                area += ctx
                 out = self.toolbox.call(Action(tool=tool), state)
+                history += max(0, value_tokens(state) - state_before)
                 steps += 1
                 explore_prop = _propensity(matched, None, max(explore_propensity, 0.0))
                 tracer.emit(
@@ -299,6 +315,7 @@ class Runner:
                         inputs_digest=digest({"tool": tool}),
                         output_digest=digest(state),
                         effect_handles=[],
+                        context_tokens=ctx,
                         outcome="ok" if out.ok else "fail",
                         confidence=None,
                         confidence_source=None,
@@ -320,6 +337,7 @@ class Runner:
             steps=evaluated.steps,
             confidence=evaluated.confidence,
             deviation=deviation,
+            area=area,
             used_assets=used,
             validated=validated,
             state=state,
@@ -350,6 +368,7 @@ class Runner:
         outcome: bool,
         postcondition_ok: bool | None = None,
         postcondition_detail: dict[str, Any] | None = None,
+        context_tokens: int = 0,
     ) -> TraceRecord:
         return tracer.emit(
             TraceRecord(
@@ -370,6 +389,7 @@ class Runner:
                 effect_handles=list(asset.reads) + list(asset.writes),
                 postcondition_ok=postcondition_ok,
                 postcondition_detail=dict(postcondition_detail or {}),
+                context_tokens=context_tokens,
                 outcome="ok" if outcome else "fail",
                 confidence=None,
                 confidence_source=None,

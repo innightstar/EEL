@@ -119,8 +119,9 @@ class TestAblation(unittest.TestCase):
         pa = paired_ablation(self.runner, TASK_A, "flow.install", repeats=4)
         action, reason = verdict(pa, floor)
         self.assertEqual(pa.mean_delta_steps, -2.0)
+        self.assertLess(pa.mean_delta_area, 0)  # 删掉它更贵
         self.assertEqual(action, "keep")
-        self.assertIn("省步", reason)
+        self.assertIn("省面积", reason)
 
     def test_useless_route_goes_cold(self):
         floor = noise_floor(self.runner, TASK_C, repeats=4)
@@ -129,10 +130,12 @@ class TestAblation(unittest.TestCase):
         self.assertEqual(pa.mean_delta_steps, 1.0)
         self.assertEqual(action, "cold")
 
-    def test_indistinguishable_delta_stays_keep(self):
+    def test_area_below_measurement_floor_is_indistinguishable(self):
+        """几个 token 的差异在估算误差内，不能当成真实收益。"""
         floor = noise_floor(self.runner, TASK_A, repeats=4)
         pa = paired_ablation(self.runner, TASK_A, "flow.tests", repeats=4)
         self.assertEqual(pa.mean_delta_steps, 0.0)
+        self.assertLess(abs(pa.mean_delta_area), floor.area_tolerance)
         action, reason = verdict(pa, floor)
         self.assertEqual(action, "keep")
         self.assertIn("噪声", reason)

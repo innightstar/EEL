@@ -204,14 +204,17 @@ def main() -> None:
         action, reason = verdict(pa, floor)
         print(f"{aid} on {task['id']}  [{label}]")
         print(f"  质量 {pa.base.success_rate:.2f} → {pa.ablated.success_rate:.2f} | "
-              f"步数 {pa.base.mean_steps:.2f} → {pa.ablated.mean_steps:.2f} "
-              f"(Δ步={pa.mean_delta_steps:+.2f})")
+              f"面积 {pa.base.mean_area:.0f} → {pa.ablated.mean_area:.0f} "
+              f"(Δ={pa.mean_delta_area:+.1f}) | "
+              f"步数 {pa.base.mean_steps:.2f} → {pa.ablated.mean_steps:.2f}")
         print(f"  → {action}: {reason}")
     print()
     print("  本轮用 waste_prob=0 的 measure runner：消融跑关探索噪声，")
-    print("  否则第 4 节的噪声地板（σ≈1.2）会吞掉 1 步量级的差异。")
-    print("  三个判据是字典序，不是加权：先看质量是否下降，再看步数。")
-    print("  加权求和会允许'质量换成本'，而那正是资产系统最危险的收敛方向。")
+    print("  否则第 4 节的噪声地板会吞掉小量级的差异。")
+    print("  成本口径是**上下文面积**（Σ 每步上下文长度），步数只是兜底代理。")
+    print("  理由：3 步 × 8k 比 5 步 × 2k 更贵，但按步数看前者更优——")
+    print("  步数会把'把全部背景一次注入'的假优化记成收益。")
+    print("  判定仍是字典序：先看质量是否下降，再看成本。")
 
     hr("6. 零归因淘汰：死资产扫描（只需要 usage 计数）")
     batch = [TASK_A, TASK_B, TASK_C, TASK_A, TASK_B, TASK_C]
