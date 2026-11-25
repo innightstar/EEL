@@ -126,10 +126,14 @@ class Rationale:
     `evidence` 是这条主张的来源（episode / trace 编号）。它同时回答了
     "这条资产能活多久"：证据来自环境事实就是长期不变量，来自某次模型行为
     就是模型补丁。
+
+    `reasoning` 是**判断链**：从线索到结论之间被跳过的中间前提。人写报告时
+    最容易被省掉的就是这一段，而它恰好是资产失效时最容易出错的地方。
     """
 
     claim: str = ""
     evidence: list[str] = field(default_factory=list)
+    reasoning: str = ""
     hypothesis: str = Hypothesis.UNKNOWN.value
 
     def is_empty(self) -> bool:
@@ -141,6 +145,8 @@ class Rationale:
             out["claim"] = self.claim
         if self.evidence:
             out["evidence"] = list(self.evidence)
+        if self.reasoning:
+            out["reasoning"] = self.reasoning
         if self.hypothesis and self.hypothesis != Hypothesis.UNKNOWN.value:
             out["hypothesis"] = self.hypothesis
         return out
@@ -151,6 +157,7 @@ class Rationale:
         return cls(
             claim=raw.get("claim", ""),
             evidence=list(raw.get("evidence", [])),
+            reasoning=raw.get("reasoning", ""),
             hypothesis=raw.get("hypothesis", Hypothesis.UNKNOWN.value),
         )
 
@@ -186,8 +193,30 @@ class Asset:
     safe_to_explore: bool = True
     durability: Durability = Durability.INVARIANT
     origin: dict[str, str] = field(default_factory=dict)  # {task_class, task_id}
+    invalid_when: list[str] = field(default_factory=list)  # 显式失效边界：命中即不可用
     version: int = 1
     notes: str = ""
+
+    def applies(self, state: dict[str, Any]) -> tuple[bool, str]:
+        """这条资产此刻是否可用。返回 (可用, 原因)。
+
+        `entry` 说"何时该走"，`invalid_when` 说"何时不该走"。后者是显式的
+        失效边界——它比"把 entry 写得更窄"更好维护，因为边界往往是后发现的：
+        先有适用条件，误进之后补一条排除项，而不是推翻原条件。
+        """
+        if not self.entry.matches(state):
+            return False, "entry"
+        for expr in self.invalid_when:
+            if _eval_predicate(expr, state):
+                return False, f"invalid_when:{expr}"
+        return True, "ok"
+
+    def entry_basis(self, state: dict[str, Any]) -> dict[str, bool]:
+        """进路判定的完整依据——含失效边界，都要进 trace。"""
+        basis = self.entry.explain(state)
+        for expr in self.invalid_when:
+            basis[f"invalid:{expr}"] = _eval_predicate(expr, state)
+        return basis
 
     # ---- 序列化 ----
 
@@ -205,6 +234,7 @@ class Asset:
             "safe_to_explore": self.safe_to_explore,
             "durability": self.durability.value,
             "origin": dict(self.origin),
+            "invalid_when": list(self.invalid_when),
             "version": self.version,
             "notes": self.notes,
         }
@@ -225,6 +255,7 @@ class Asset:
             safe_to_explore=bool(raw.get("safe_to_explore", True)),
             durability=Durability(raw.get("durability", "invariant")),
             origin=dict(raw.get("origin") or {}),
+            invalid_when=list(raw.get("invalid_when") or []),
             version=int(raw.get("version", 1)),
             notes=raw.get("notes", ""),
         )
@@ -319,7 +350,7 @@ class AssetSet:
             for a in self.assets.values()
             if a.kind is AssetKind.ROUTE
             and a.id not in disabled
-            and a.entry.matches(state)
+            and a.applies(state)[0]
         ]
         if matched and explore_propensity > 0 and rng is not None:
             if rng.random() < explore_propensity:

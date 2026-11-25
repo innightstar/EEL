@@ -29,6 +29,7 @@
     "task_class": "cache-repair",
     "task_id": "task-b"
   },
-  "version": 1,
+  "invalid_when": [],
+  "version": 2,
   "notes": "与 flow.install 是同一个'点'上的另一种流——两个点在流元模型里是不同的点，各自有独立的入口条件。"
 }

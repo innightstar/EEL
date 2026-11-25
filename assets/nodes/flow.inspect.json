@@ -22,6 +22,7 @@
   "safe_to_explore": true,
   "durability": "invariant",
   "origin": {},
-  "version": 2,
+  "invalid_when": [],
+  "version": 3,
   "notes": "诊断步。route.repair-missing-dep 之所以更快，就是因为它把这步省掉了。"
 }

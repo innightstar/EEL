@@ -30,7 +30,9 @@ from eel.distill import candidates, distill  # noqa: E402
 from eel.conflicts import check as check_conflicts, review_queue, stale_knowledge  # noqa: E402
 from eel.lifecycle import Lifecycle  # noqa: E402
 from eel.ledger import ReuseLedger  # noqa: E402
+from eel.manifest import compile_agentset  # noqa: E402
 from eel.model import Asset  # noqa: E402
+from eel.serve import ServeRunner  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
     binding_report,
@@ -354,7 +356,63 @@ def main() -> None:
     print(f"  flow.obsolete → {lc.state('flow.obsolete').status} ({lc.state('flow.obsolete').reason})")
     print("  —— 冷路径不是单向门：池里还有冷资产时，配额至少 1。")
 
-    hr("11. trace 校验")
+    hr("11. AgentSet：特化 Agent 与推理期")
+    agentset = compile_agentset(
+        assets,
+        [
+            {"agent_id": "agent.dep-repair", "route_id": "route.repair-missing-dep",
+             "task_class": "dep-repair", "regression": ["task-a"]},
+            {"agent_id": "agent.cache-repair", "route_id": "route.repair-cache",
+             "task_class": "cache-repair", "regression": ["task-b"]},
+        ],
+        set_id="agentset.build-ops",
+        factory_commit=commit,
+    )
+    print(f"  编译出 {len(agentset.agents)} 个专职 Agent，每个锁定资产快照：")
+    for a in agentset.agents:
+        print(f"    {a.id}: route={a.route} 锁定 {len(a.assets)} 资产 "
+              f"boundary={a.boundary.entry.to_dict()}")
+
+    serve = ServeRunner(agentset, demo_toolbox())
+    print()
+    print("  推理期（无 trace、无评估、无归因）：")
+    for task in (TASK_A, TASK_B, TASK_C):
+        res = serve.run(task)
+        print(f"    {task['id']} → {res.status:8s} agent={res.agent_id or '-':20s} "
+              f"步数={res.steps}  {res.reason}")
+    print(f"  {serve.counters.describe()}")
+
+    print()
+    print("  成本对比（同一任务 task-a）：")
+    n_records = sum(len(read_trace(p)) for p in RUN_DIR.glob("task-a-*.jsonl"))
+    print(f"    训练模式：写 {n_records} 条 trace（候选集 / propensity / entry_basis / Q 明细）")
+    print("    推理模式：写 0 条——ServeRunner 连 run_dir 参数都没有")
+    print(f"    推理期只剩三个计数：{serve.counters.rates()}")
+
+    print()
+    print("  覆盖检查是实测的，不是静态比较（entry 是模型驱动的，没法比字符串）：")
+    states = [TASK_A["state"], TASK_B["state"], TASK_C["state"]]
+    base_stats = agentset.coverage_stats(states)
+    print(f"    两个专职 Agent：多重认领率={base_stats['multi_claim_rate']:.2f} "
+          f"无人认领率={base_stats['no_claim_rate']:.2f}")
+    overlapping = compile_agentset(
+        assets,
+        [
+            {"agent_id": "agent.dep-repair", "route_id": "route.repair-missing-dep",
+             "task_class": "dep-repair"},
+            {"agent_id": "agent.generic", "route_id": "route.fix-generic",
+             "task_class": "build-repair"},
+        ],
+        set_id="agentset.overlap",
+    )
+    over_stats = overlapping.coverage_stats(states)
+    print(f"    再加一个过松的 Agent：多重认领率={over_stats['multi_claim_rate']:.2f} "
+          f"无人认领率={over_stats['no_claim_rate']:.2f} ← 边界重叠，编译期就该拦")
+    print()
+    print("  依赖方向：serve.py 只 import manifest / model / verify / tools。")
+    print("  推理期加载不到 trace / ablation / ledger——这是结构断言，有测试钉住。")
+
+    hr("12. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))

@@ -16,6 +16,7 @@
   "safe_to_explore": false,
   "durability": "model_patch",
   "origin": {},
-  "version": 2,
+  "invalid_when": [],
+  "version": 3,
   "notes": "只被 route.legacy 引用，而后者永不匹配 → 从未命中。"
 }

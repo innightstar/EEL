@@ -32,6 +32,7 @@
     "task_class": "dep-repair",
     "task_id": "task-a"
   },
-  "version": 3,
+  "invalid_when": [],
+  "version": 4,
   "notes": "路线级后置条件 = 整条路线承诺的终态。它让'走完但没做成'变成可检测的契约违约，而不是靠任务级 success 事后判。"
 }

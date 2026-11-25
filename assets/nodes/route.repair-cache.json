@@ -32,6 +32,7 @@
     "task_class": "cache-repair",
     "task_id": "task-b"
   },
-  "version": 1,
+  "invalid_when": [],
+  "version": 2,
   "notes": "复用示范：它没有新造 rebuild / tests，而是把 dep-repair 类里那两条流重新组合进一条新路线。复用靠组合，不靠把资产改得更笼统。"
 }

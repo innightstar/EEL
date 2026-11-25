@@ -29,6 +29,7 @@
     "task_class": "dep-repair",
     "task_id": "task-a"
   },
-  "version": 3,
+  "invalid_when": [],
+  "version": 4,
   "notes": "只读 build。它是 flow.install / flow.rebuild 的效应消费者，但在调用树里只是兄弟节点——这就是 R1 的样本。"
 }

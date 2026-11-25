@@ -5,7 +5,7 @@
   "why": {
     "claim": "在 cache-repair, dep-repair 类任务上：当 无需额外前提 成立时，执行 flow.tests 可达成 tests=pass",
     "evidence": [
-      "source:flow.tests@v3"
+      "source:flow.tests@v4"
     ],
     "hypothesis": "cause"
   },
@@ -19,10 +19,11 @@
   "safe_to_explore": true,
   "durability": "invariant",
   "origin": {
-    "derived_from": "flow.tests@v3",
-    "commit": "6ced93d90ff4",
+    "derived_from": "flow.tests@v4",
+    "commit": "c5484b6c4049",
     "validated_on": "cache-repair,dep-repair"
   },
+  "invalid_when": [],
   "version": 1,
   "notes": "内部资产负责精度，本记录负责射程：不带可执行绑定，不可消融。"
 }

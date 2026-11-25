@@ -156,7 +156,7 @@ class Runner:
 
         if route is not None:
             route_asset = self.assets[route]
-            basis = route_asset.entry.explain(state)
+            basis = route_asset.entry_basis(state)
             used.append(route)
             for asset in self.assets.traverse(route, disabled):
                 if asset.action is None:

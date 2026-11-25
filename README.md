@@ -28,6 +28,18 @@ M0（骨架）与 M1（可复现性）的**承重部分**。这三件最无聊�
 | `eel/admission.py` | **准入闸门** | 配对 + SPRT；预算耗尽仍无定论 → 拒绝（错误接受的代价远大于拒绝） |
 | `eel/lifecycle.py` | **冷路径状态机** | 冷路径不能是单向门：只要有冷资产，回温配额至少 1 |
 | `eel/ablation.py` | **空消融噪声地板** | 方差大于你能动作的最小改进时，后面所有 Δ 都是自娱自乐 |
+| `eel/manifest.py` | **AgentSet manifest** | 锁定资产快照 + 类边界 + schema ABI；存内容不存引用，否则工厂一改产物就变 |
+| `eel/serve.py` | **推理期运行时** | 只留 P/Q 校验 + 三计数器；import 里没有 trace/ablation/ledger（有 AST 测试钉住） |
+
+**模块分组与依赖方向**（`factory → kernel ← agentset`，工厂与产物零依赖）：
+
+| 组 | 模块 |
+|---|---|
+| kernel | `model` `verify` `tools` |
+| factory | `trace` `ablation` `runner` `reuse` `ledger` `admission` `distill` `conflicts` `lifecycle` `graph` `closure` `store` `evaluate` |
+| agentset | `manifest` `serve` |
+
+包 `eel/__init__.py` 不做 eager import——否则推理期会被迫加载整个工厂。
 
 其余：`model`（流元模型）、`graph`（图投影 + 两类边 + 引用完整性）、`runner`（走路线 / 探索 / deviation）、`evaluate`（客观为主 + 人工可缺省，权重重新归一）、`store`（git 事实源 + 按 commit 快照）、`tools`（玩具域）。
 
@@ -103,7 +115,8 @@ python -m unittest discover -s tests -t . -v
 8. **复用账本**：`flow.rebuild` / `flow.tests` 因被重新组合进 cache-repair 路线而获得跨类证据；`flow.install` 停在 single-context
 9. **蒸馏**：跨类已验证 + 有反例的资产被导出为 `assets/knowledge/*.json`（`action=null`，`expects` 降级为可校验预测），按 `derived_from` 去重
 10. **M2**：跨运行账本（8 单元 / 24 次验证）· 准入闸门（更慢的候选 reject、更快的 accept）· 冷路径状态机（hot 1 / cold 2 / retired 1 → 回温后 hot 2 / retired 2）
-11. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
+11. **AgentSet**：2 个专职 Agent 各自锁定 4 个资产；推理期 task-a/b 完成 3 步、task-c 拒绝；**训练模式 27 条 trace vs 推理模式 0 条**；加一个过松 Agent 后多重认领率 0.00 → 0.33（边界重叠被实测抓到）
+12. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
 
 ## 复用：解耦是被测出来的，不是被声明的
 

@@ -73,7 +73,8 @@ class TestAssetSerialization(unittest.TestCase):
             "id": "x",
             "kind": "flow",
             "entry": {"all_of": ["a == 1"]},
-            "why": {"claim": "因为 a 是 1", "evidence": ["episode:e1"], "hypothesis": "cause"},
+            "why": {"claim": "因为 a 是 1", "evidence": ["episode:e1"],
+                    "reasoning": "a 为 1 时才可能触发 b", "hypothesis": "cause"},
             "action": {"tool": "inspect", "args": {}},
             "expects": {"b": "ok"},
             "reads": ["a"],
@@ -82,6 +83,7 @@ class TestAssetSerialization(unittest.TestCase):
             "safe_to_explore": False,
             "durability": "model_patch",
             "origin": {},
+            "invalid_when": ["c == 9"],
             "version": 3,
             "notes": "n",
         }
