@@ -58,6 +58,7 @@ class ArtifactRef:
     tier: str = LOCAL
     terminal_state: str = ""
     refs: int = 0
+    task_class: str = ""  # 回流通道按任务类聚合，产物得知道自己属于哪一类
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -72,6 +73,7 @@ class ArtifactRef:
             "tier": self.tier,
             "terminal_state": self.terminal_state,
             "refs": self.refs,
+            "task_class": self.task_class,
         }
 
     @classmethod
@@ -88,6 +90,7 @@ class ArtifactRef:
             tier=raw.get("tier", LOCAL),
             terminal_state=raw.get("terminal_state", ""),
             refs=int(raw.get("refs", 0)),
+            task_class=raw.get("task_class", ""),
         )
 
 
@@ -113,6 +116,7 @@ class ArtifactStore:
         env_fingerprint: str = "dev",
         terminal_state: str = "",
         produced_at: str | None = None,
+        task_class: str = "",
     ) -> ArtifactRef:
         digest = _sha(content)
         ref = ArtifactRef(
@@ -126,6 +130,7 @@ class ArtifactStore:
             env_fingerprint=env_fingerprint,
             tier=LOCAL,
             terminal_state=terminal_state,
+            task_class=task_class,
         )
         self.local_dir.mkdir(parents=True, exist_ok=True)
         (self.local_dir / ref.id).write_text(content, encoding="utf-8")

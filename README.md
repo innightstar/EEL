@@ -37,6 +37,7 @@ M0（骨架）与 M1（可复现性）的**承重部分**。这三件最无聊�
 | `eel/adversary.py` | **对抗校验** | 从反例差出区分特征 → `invalid_when` 候选 + held-out；**只建议，不自动写** |
 | `eel/strategy.py` | 变异配比 | 创新/优化/修复配额；整数分配下创新**永不归零** |
 | `eel/deploy_check.py` | 冻结后回归 | context shift（比状态+认领者+步数）· 零步假成功 · 多阶段认领互斥 |
+| `eel/reopen.py` | **回流通道** | 归档按任务类聚合 → 补路线 / 补 Q / 收边界 / 只蒸馏；建议而非动作 |
 
 **模块分组与依赖方向**（`factory → kernel ← agentset`，工厂与产物零依赖）：
 
@@ -127,7 +128,8 @@ python -m unittest discover -s tests -t . -v
 13. **委派**：同一任务（携带 2104 token 日志）直做面积 6475、步数 3；委派后面积 2342、步数 3 —— **面积 -64%，步数不变**。切片规格就是资产的 `reads`，不需要新 schema
 14. **特化就绪度**：`route.repair-cache` / `route.repair-missing-dep` READY（探索 0%、实例 3）；`fix-generic` / `heavy-repair` / `legacy` 全部 blocked（从未命中）。只编译 READY 的两条
 15. **对抗校验**：`route.fix-generic` 在 `task-c` 上误进 → 差出 `cause == dep_conflict` → 打补丁后同任务 `route=None`（回落到探索）、不再偏离；反例同时变成 held-out
-16. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
+16. **回流**：归档按任务类聚合 → `dep-repair → 补新路线（收不住）[abandoned×1 done×1] 证据 2 份`
+17. trace 校验：字段完整性、倾向分归一、gap / deviation / explore 步统计
 
 ## 复用：解耦是被测出来的，不是被声明的
 

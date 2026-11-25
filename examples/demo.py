@@ -43,6 +43,7 @@ from eel.model import Asset  # noqa: E402
 from eel.serve import ServeRunner  # noqa: E402
 from eel.specialize import compile_ready, plan, report_text  # noqa: E402
 from eel.task import TaskContract  # noqa: E402
+from eel.reopen import candidates as reopen_candidates, queue_text as reopen_queue_text  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
     binding_report,
@@ -445,6 +446,7 @@ def main() -> None:
         task_id="task-a", name="diagnosis",
         content="构建失败原因：依赖缺失。装依赖后重建，测试通过。",
         asset_set_commit=commit, env_fingerprint="fake-1", terminal_state=res.status,
+        task_class="dep-repair",
     )
     print(f"  产出物落盘: {ref.id}  tier={ref.tier}  digest={ref.digest[:8]}…")
     print(f"  带环境指纹: commit={ref.asset_set_commit} env={ref.env_fingerprint}")
@@ -461,6 +463,7 @@ def main() -> None:
         task_id="task-a", name="abandon-note",
         content="文档未更新：这条路线不覆盖文档改动",
         asset_set_commit=commit, env_fingerprint="fake-1", terminal_state=res2.status,
+        task_class="dep-repair",
     )
     print(f"    {wide.intent!r} → {res2.status}")
     print(f"    {serve2.counters.describe()}")
@@ -474,6 +477,11 @@ def main() -> None:
     print(f"    统计: {store_art.stats()}")
     print()
     print("  —— 只归档'高价值'会系统性丢掉失败证据，而失败是反例的唯一来源。")
+    print()
+    print("  回流：归档不是坟场，它是'这个类卡在哪'的查询入口")
+    reopen = reopen_candidates(store_art)
+    print(reopen_queue_text(reopen))
+    print("  —— 建议按'能力缺口 > 契约缺口 > 边界缺口'排序，人决定要不要重开。")
 
     hr("13. 委派：把面积从 n² 压回 n")
     big_log = "构建日志行 " * 400  # 一个"很大但只用一次"的上下文
