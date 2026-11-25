@@ -36,6 +36,7 @@ class RunResult:
     confidence: float
     deviation: bool
     area: int = 0  # 上下文面积（估算 token），比步数更真的成本
+    explore_steps: int = 0  # 其中有多少步是自由探索（就绪度的关键信号）
     used_assets: list[str] = field(default_factory=list)
     validated: list[str] = field(default_factory=list)  # 后置条件成立的资产
     state: dict[str, Any] = field(default_factory=dict)
@@ -332,6 +333,7 @@ class Runner:
                     validated.append(route)
 
         # ---- 第 2 级：自由探索 ----
+        explore_steps = 0
         if not task_done(state):
             while steps < max_steps and not task_done(state):
                 tool = self.agent.next_tool(state, rng)
@@ -343,6 +345,7 @@ class Runner:
                 out = self.toolbox.call(Action(tool=tool), state)
                 history += max(0, value_tokens(state) - state_before)
                 steps += 1
+                explore_steps += 1
                 explore_prop = _propensity(matched, None, max(explore_propensity, 0.0))
                 tracer.emit(
                     TraceRecord(
@@ -381,6 +384,7 @@ class Runner:
             confidence=evaluated.confidence,
             deviation=deviation,
             area=area,
+            explore_steps=explore_steps,
             used_assets=used,
             validated=validated,
             state=state,

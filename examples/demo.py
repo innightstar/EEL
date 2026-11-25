@@ -35,6 +35,7 @@ from eel.ledger import ReuseLedger  # noqa: E402
 from eel.manifest import compile_agentset  # noqa: E402
 from eel.model import Asset  # noqa: E402
 from eel.serve import ServeRunner  # noqa: E402
+from eel.specialize import compile_ready, plan, report_text  # noqa: E402
 from eel.task import TaskContract  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
@@ -496,7 +497,43 @@ def main() -> None:
     print("  代价：子代理看不到父层上下文，切片必须写准。漏一个句柄，")
     print("  子任务会在信息不全的情况下'成功'——这比失败更危险。")
 
-    hr("14. trace 校验")
+    hr("14. 特化就绪度：什么条件下才能冻结")
+    dep_tasks = [
+        {"id": f"task-a-{i}", "task_class": "dep-repair",
+         "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"}}
+        for i in range(3)
+    ]
+    cache_tasks = [
+        {"id": f"task-b-{i}", "task_class": "cache-repair",
+         "state": {"repo": "demo", "build": "broken", "cause": "stale_cache"}}
+        for i in range(3)
+    ]
+    readiness_runs = measure.run_batch(dep_tasks + cache_tasks, seed0=300)
+    reports = plan(
+        assets, readiness_runs,
+        ["route.repair-missing-dep", "route.repair-cache", "route.fix-generic",
+         "route.heavy-repair", "route.legacy"],
+    )
+    print(report_text(reports))
+    print()
+    print("  门槛是硬判定，不是打分：")
+    print(f"    探索占比 ≤ {0.15:.0%}（最重要——路线之外还在兜底就不能冻）")
+    print(f"    偏离率 ≤ {0.05:.0%}   实例数 ≥ 3（同一任务跑十次只算一个实例）")
+    print()
+    ready_set = compile_ready(assets, reports, "agentset.from-ready", factory_commit=commit)
+    print(f"  编译出 {len(ready_set.agents)} 个专职 Agent（只收 READY 的）：")
+    for agent in ready_set.agents:
+        print(f"    {agent.id}: route={agent.route} 回归集={agent.regression}")
+    if ready_set.agents:
+        served = ServeRunner(ready_set, demo_toolbox())
+        for task in dep_tasks[:1] + cache_tasks[:1]:
+            res = served.run(task)
+            print(f"    推理期 {task['id']} → {res.status}（{res.steps} 步）")
+    print()
+    print("  宁可晚特化，不可早特化：前者只是继续付训练期成本，")
+    print("  后者会把未收敛的流程冻结成'看起来确定'的东西——而且没有 trace 可查。")
+
+    hr("15. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))
