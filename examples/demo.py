@@ -25,6 +25,7 @@ from eel.ablation import (  # noqa: E402
 )
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
+from eel.distill import candidates, distill  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
     binding_report,
@@ -245,7 +246,42 @@ def main() -> None:
         print(f"      {aid}: 缺 {handles}")
     print("    —— 这就是'状态句柄耦合'：只读 cause 的资产无法绑到不暴露 cause 的环境。")
 
-    hr("8. trace 校验")
+    hr("8. 蒸馏：内部资产 → 泛用知识（导出，不是改写）")
+    all_traces = [rec for path in sorted(RUN_DIR.glob("*.jsonl")) for rec in read_trace(path)]
+    ledger = reuse_ledger(assets, results)
+    cand = candidates(assets, ledger, all_traces)
+    print("  候选（按价值排序：跨类已验证优先，其次是有反例的）：")
+    for aid, why in cand:
+        print(f"    {aid}: {why}")
+    drafts = distill(assets, ledger, all_traces, commit=commit)
+    existing = store.knowledge_derived_from()
+    written, skipped = 0, 0
+    for draft in drafts:
+        if draft.derived_from in existing:
+            skipped += 1
+            continue
+        store.save_knowledge(draft.knowledge)
+        written += 1
+    print()
+    print(f"  蒸馏 {len(drafts)} 条：新写入 {written}，已存在跳过 {skipped}（按 derived_from 去重）")
+    if drafts:
+        k = drafts[0].knowledge
+        print()
+        print("  样例知识记录——注意 action=null，expects 从「后置条件」降级为「可校验预测」：")
+        print(f"    id      : {k.id}")
+        print(f"    claim   : {k.why.claim}")
+        print(f"    entry   : {k.entry.to_dict()}")
+        print(f"    expects : {k.expects}")
+        print(f"    origin  : {k.origin}")
+        print(f"    notes   : {k.notes}")
+    print()
+    print("  三条铁律：")
+    print("  1. 导出而非改写——claim 由 entry/expects/origin 拼出，不引入新信息。")
+    print("     自由总结那一步就是失真的入口：资产是验证过的，话不是。")
+    print("  2. 带上反例——最值钱的出口不是'这条路有效'，而是'这几类必须区分'。")
+    print("  3. 继承耐久性——源资产是 model_patch，知识也带短 TTL，否则怪癖永久存活。")
+
+    hr("9. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))

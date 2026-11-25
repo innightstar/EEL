@@ -25,6 +25,7 @@ class AssetStore:
     def __init__(self, root: Path | str) -> None:
         self.root = Path(root).resolve()
         self.nodes_dir = self.root / "assets" / "nodes"
+        self.knowledge_dir = self.root / "assets" / "knowledge"
 
     # ---- 读写 ----
 
@@ -36,6 +37,34 @@ class AssetStore:
     def save(self, asset: Asset) -> Path:
         self.nodes_dir.mkdir(parents=True, exist_ok=True)
         path = self.nodes_dir / f"{asset.id}.json"
+        path.write_text(
+            json.dumps(asset.to_dict(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    # ---- 泛用知识库（蒸馏产物）----
+
+    def load_knowledge(self) -> list[Asset]:
+        if not self.knowledge_dir.exists():
+            return []
+        out: list[Asset] = []
+        for path in sorted(self.knowledge_dir.glob("*.json")):
+            out.append(Asset.from_dict(json.loads(path.read_text(encoding="utf-8"))))
+        return out
+
+    def knowledge_derived_from(self) -> dict[str, str]:
+        """已经蒸馏过的来源 → 知识 id。用于去重：同一条资产不重复沉淀。"""
+        out: dict[str, str] = {}
+        for asset in self.load_knowledge():
+            src = asset.origin.get("derived_from")
+            if src:
+                out[src] = asset.id
+        return out
+
+    def save_knowledge(self, asset: Asset) -> Path:
+        self.knowledge_dir.mkdir(parents=True, exist_ok=True)
+        path = self.knowledge_dir / f"{asset.id}.json"
         path.write_text(
             json.dumps(asset.to_dict(), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
