@@ -25,8 +25,12 @@ from eel.ablation import (  # noqa: E402
 )
 from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
 from eel.graph import advisories_report, build_graph, integrity_report, orphan_assets  # noqa: E402
+from eel.admission import gate, replace_asset  # noqa: E402
 from eel.distill import candidates, distill  # noqa: E402
 from eel.conflicts import check as check_conflicts, review_queue, stale_knowledge  # noqa: E402
+from eel.lifecycle import Lifecycle  # noqa: E402
+from eel.ledger import ReuseLedger  # noqa: E402
+from eel.model import Asset  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.reuse import (  # noqa: E402
     binding_report,
@@ -303,7 +307,54 @@ def main() -> None:
     print("    于是'两条互斥主张'与'两个先后步骤'在文本上不可区分。")
     print(f"  人工队列: {review_queue(report) or '空'}")
 
-    hr("10. trace 校验")
+    hr("10. M2：跨运行账本 · 准入闸门 · 冷路径")
+
+    # a) 跨运行账本（证据跨会话累积，按版本+模型分键）
+    ledger = ReuseLedger().extend(results, assets)
+    later = ReuseLedger().extend(measure.run_batch([TASK_A, TASK_B], seed0=200), assets)
+    ledger.merge(later)
+    print(f"  账本: {ledger.summary()}")
+    print(f"  flow.rebuild 跨类证据: {ledger.transfer('flow.rebuild', assets)}")
+    print(f"  flow.install 跨类证据: {ledger.transfer('flow.install', assets) or '无'}")
+    print(f"  陈旧证据（版本已变，不参与当前判断）: {len(ledger.stale_cells(assets))}")
+
+    # b) 准入闸门：配对 + 序贯检验，预算耗尽即拒绝
+    slow = Asset.from_dict(assets["route.repair-missing-dep"].to_dict())
+    slow.children = ["flow.inspect"] + slow.children
+    rejected = gate(measure, slow, [TASK_A], max_pairs=20, repeats=6)
+    print(f"  准入（给路线加一步冗余诊断）: {rejected.action} — {rejected.reason}")
+
+    slow_assets = replace_asset(assets, slow)
+    slow_runner = Runner(
+        slow_assets,
+        demo_toolbox(),
+        agent=ExploreAgent(waste_prob=0.0),
+        run_dir=RUN_DIR / "slow",
+        model_version="fake-1",
+        asset_set_commit=commit,
+    )
+    fast = Asset.from_dict(assets["route.repair-missing-dep"].to_dict())
+    accepted = gate(slow_runner, fast, [TASK_A], max_pairs=40, repeats=12)
+    print(f"  准入（候选去掉那一步）: {accepted.action} — {accepted.reason}")
+    print("  —— 判定是字典序：质量不掉才看成本；预算用完仍无定论一律拒绝。")
+
+    # c) 冷路径状态机
+    lc = Lifecycle()
+    lc.apply("flow.install", "keep")
+    lc.apply("route.fix-generic", "cold", "误进，白走一步")
+    lc.apply("flow.obsolete", "cold", "从未命中")
+    lc.apply("flow.tests", "revert", "消融后质量上升")
+    print(f"  状态分布: {lc.summary()}")
+    print(f"  本轮回温配额: {lc.due(quota=1)}")
+    lc.warmup("route.fix-generic", True)
+    lc.warmup("flow.obsolete", False)
+    lc.warmup("flow.obsolete", False)
+    lc.warmup("flow.obsolete", False)
+    print(f"  回温后状态分布: {lc.summary()}")
+    print(f"  flow.obsolete → {lc.state('flow.obsolete').status} ({lc.state('flow.obsolete').reason})")
+    print("  —— 冷路径不是单向门：池里还有冷资产时，配额至少 1。")
+
+    hr("11. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))

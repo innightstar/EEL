@@ -40,6 +40,7 @@ class RunResult:
     outcome: Outcome | None = None
     route: str | None = None
     task_class: str = "unknown"
+    model_version: str = "unknown"
 
 
 class ExploreAgent:
@@ -326,6 +327,7 @@ class Runner:
             outcome=evaluated,
             route=route,
             task_class=task_class,
+            model_version=self.model_version,
         )
 
     # ------------------------------------------------------------------
