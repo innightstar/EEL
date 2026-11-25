@@ -1,0 +1,183 @@
+"""Demo：把 M0–M1 的承重结论跑出来。
+
+运行： python examples/demo.py
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+try:  # Windows 控制台默认 GBK，中文会乱码
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+from eel.ablation import (  # noqa: E402
+    dead_asset_sweep,
+    noise_floor,
+    paired_ablation,
+    summarize,
+    verdict,
+)
+from eel.closure import ablation_unit, call_closure, closure_gap_report, effect_closure  # noqa: E402
+from eel.graph import build_graph, integrity_report, orphan_assets  # noqa: E402
+from eel.runner import ExploreAgent, Runner  # noqa: E402
+from eel.store import AssetStore  # noqa: E402
+from eel.tools import demo_toolbox  # noqa: E402
+from eel.trace import read_trace  # noqa: E402
+
+
+RUN_DIR = ROOT / "runs"
+
+TASK_A = {"id": "task-a", "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"}}
+TASK_B = {"id": "task-b", "state": {"repo": "demo", "build": "broken", "cause": "stale_cache"}}
+
+
+def hr(title: str) -> None:
+    print()
+    print("=" * 78)
+    print(title)
+    print("=" * 78)
+
+
+def main() -> None:
+    store = AssetStore(ROOT)
+    store.init()
+    assets = store.load()
+    commit = store.asset_commit_fingerprint()
+
+    hr("1. 资产集与引用完整性")
+    print(f"资产数: {len(assets)}  内部资产: {len(assets.internal())}  泛用: {len(assets.knowledge())}")
+    problems = integrity_report(assets)
+    print("完整性门禁:", "通过" if not problems else f"{len(problems)} 个问题")
+    for p in problems:
+        print("  -", p)
+    print("孤儿资产:", orphan_assets(assets) or "无")
+
+    graph = build_graph(assets)
+    print(f"图: {len(graph.nodes)} 节点, invokes={len(graph.edges_of('invokes'))}, "
+          f"affects={len(graph.edges_of('affects'))}")
+
+    hr("2. 调用闭包 vs 效应闭包（R1：闭环闭的是控制，不是状态）")
+    for aid in ("flow.install", "flow.rebuild"):
+        print(f"{aid}")
+        print(f"  调用闭包 (谁被它触发)      : {sorted(call_closure(graph, aid)) or '(none)'}")
+        print(f"  效应闭包 (谁消费它的输出)  : {sorted(effect_closure(graph, aid)) or '(none)'}")
+        print(f"  → {closure_gap_report(graph, aid)}")
+    print()
+    print("  注意 flow.tests 在 flow.install 的效应闭包里，却不在调用闭包里。")
+    print("  如果按调用闭包做消融，会以为删掉 install 只影响它自己，而实际上")
+    print("  rebuild / tests 会静默地读旧 build 值——差分是错的，且不报错。")
+
+    runner = Runner(
+        assets,
+        demo_toolbox(),
+        agent=ExploreAgent(waste_prob=0.2),
+        run_dir=RUN_DIR,
+        model_version="fake-1",
+        asset_set_commit=commit,
+    )
+
+    hr("3. 跑两个任务：一个是干净命中，一个是误进")
+    for task in (TASK_A, TASK_B):
+        res = runner.run(task, seed=0)
+        print(f"{task['id']}  cause={task['state']['cause']}")
+        print(f"  命中路线: {res.route}")
+        print(f"  成功={res.success}  步数={res.steps}  deviation={res.deviation}  "
+              f"置信={res.confidence:.2f}")
+        print(f"  命中资产: {res.used_assets}")
+        print(f"  trace: {res.trace_path.relative_to(ROOT)}")
+
+    print()
+    print("  task-b 的 deviation 记录（误进的唯一可见痕迹）：")
+    records = read_trace(
+        sorted(RUN_DIR.glob("task-b-*.jsonl"))[-1]
+    )
+    for rec in records:
+        if rec.deviation:
+            print(f"    seq={rec.seq} reason={rec.deviation_reason!r}")
+            print(f"    entry_basis={rec.entry_basis}")
+    print()
+    print("  消融看不见误进的风险：trace 只记'命中该资产'，看起来是正常采用。")
+    print("  所以 precondition 必须显式化，并把入口判定依据写进 trace。")
+
+    hr("4. 噪声地板：空消融（什么都不删，重跑）")
+    for task in (TASK_A, TASK_B):
+        floor = noise_floor(runner, task, repeats=6)
+        print(f"{task['id']}  {floor.describe()}")
+        print(f"  步数分布均值={floor.summary.mean_steps:.2f}  成功率={floor.summary.success_rate:.2f}")
+    print()
+    print("  结论：路线全覆盖的任务噪声为 0；一旦发生探索，噪声就出现了。")
+    print("  贡献估计只有在超过这个地板时才有意义——先测它，再谈任何 Δ。")
+
+    hr("5. 配对消融（同 seed，只改目标资产）")
+    # 测量纪律：消融跑必须关探索噪声。否则第 4 节那个噪声地板
+    # 会直接吞掉 1 步量级的差异——这是流程问题，不是设计问题，最容易漏。
+    measure = Runner(
+        assets,
+        demo_toolbox(),
+        agent=ExploreAgent(waste_prob=0.0),
+        run_dir=RUN_DIR / "measure",
+        model_version="fake-1",
+        asset_set_commit=commit,
+    )
+    cases = [
+        (TASK_A, "flow.install", "承重资产：删掉后要回退到探索"),
+        (TASK_A, "flow.tests", "边缘资产：删掉后探索会补上，几乎无差"),
+        (TASK_B, "route.fix-generic", "过松的路线：误进，白走一步"),
+    ]
+    for task, aid, label in cases:
+        floor = noise_floor(measure, task, repeats=6)
+        pa = paired_ablation(measure, task, aid, repeats=6)
+        action, reason = verdict(pa, floor)
+        print(f"{aid} on {task['id']}  [{label}]")
+        print(f"  质量 {pa.base.success_rate:.2f} → {pa.ablated.success_rate:.2f} | "
+              f"步数 {pa.base.mean_steps:.2f} → {pa.ablated.mean_steps:.2f} "
+              f"(Δ步={pa.mean_delta_steps:+.2f})")
+        print(f"  → {action}: {reason}")
+    print()
+    print("  本轮用 waste_prob=0 的 measure runner：消融跑关探索噪声，")
+    print("  否则第 4 节的噪声地板（σ≈1.2）会吞掉 1 步量级的差异。")
+    print("  三个判据是字典序，不是加权：先看质量是否下降，再看步数。")
+    print("  加权求和会允许'质量换成本'，而那正是资产系统最危险的收敛方向。")
+
+    hr("6. 零归因淘汰：死资产扫描（只需要 usage 计数）")
+    batch = [TASK_A, TASK_B, TASK_A, TASK_B, TASK_A]
+    results = runner.run_batch(batch, seed0=100)
+    sweep = dead_asset_sweep(assets, results)
+    print(f"批量 {len(batch)} 个任务，命中总步数 {sum(r.steps for r in results)}")
+    print("  从未命中的流 :", sweep["unused_flows"] or "无")
+    print("  从未匹配的路线:", sweep["never_matched_routes"] or "无")
+    print()
+    print("  这批判定不需要贡献估计、不需要权重网络、不需要消融——")
+    print("  M0 一做完就能跑，是投入回报最高的一步。")
+    print("  注意 flow.inspect 也出现在'未命中'里：它只在探索段被自发调用，")
+    print("  而探索段不挂资产（asset_id=None）——这正是'探索段是待沉淀的原料'。")
+
+    hr("7. trace 校验")
+    all_records = []
+    for path in sorted(RUN_DIR.glob("*.jsonl")):
+        all_records.extend(read_trace(path))
+    problems = []
+    for rec in all_records:
+        problems.extend(rec.validate())
+    print(f"记录数: {len(all_records)}  校验问题: {len(problems)}")
+    for p in problems[:5]:
+        print("  -", p)
+    gaps = sum(1 for r in all_records if r.gap)
+    devs = sum(1 for r in all_records if r.deviation)
+    expl = sum(1 for r in all_records if r.asset_source == "explore")
+    print(f"gap={gaps}  deviation={devs}  explore 步={expl}")
+
+    hr("小结")
+    print("M0 已具备：流元模型 / git 事实源 / 完备 trace / 图投影 / 引用完整性门禁")
+    print("M1 已具备：效应闭包 / 空消融噪声地板 / 配对消融 / 字典序裁决")
+    print("下一步 (M2+)：跨任务聚合、held-out 置换准入、冷路径与回温、权重网络")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,20 @@
+{
+  "id": "flow.install",
+  "kind": "flow",
+  "entry": {},
+  "action": {
+    "tool": "install",
+    "args": {}
+  },
+  "reads": [
+    "cause"
+  ],
+  "writes": [
+    "build"
+  ],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "version": 1,
+  "notes": "最小资产：一个点 + 一条流。写入 build 句柄，因此 rebuild / tests 是它的效应消费者（但都不是它的调用子节点）。"
+}

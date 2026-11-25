@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# 运行产物：trace 是源数据，但不进版本库（体量大）
+runs/

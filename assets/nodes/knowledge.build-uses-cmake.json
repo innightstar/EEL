@@ -1,0 +1,13 @@
+{
+  "id": "knowledge.build-uses-cmake",
+  "kind": "knowledge",
+  "entry": {},
+  "action": null,
+  "reads": [],
+  "writes": [],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "version": 1,
+  "notes": "泛用资产：无因果结构，不可消融、不可归因。只产出 + 分类 + 弱信号降权，不进优化回路。"
+}

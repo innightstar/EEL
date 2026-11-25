@@ -1,0 +1,20 @@
+{
+  "id": "flow.tests",
+  "kind": "flow",
+  "entry": {},
+  "action": {
+    "tool": "run_tests",
+    "args": {}
+  },
+  "reads": [
+    "build"
+  ],
+  "writes": [
+    "tests"
+  ],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "version": 1,
+  "notes": "只读 build。它是 flow.install / flow.rebuild 的效应消费者，但在调用树里只是兄弟节点——这就是 R1 的样本。"
+}

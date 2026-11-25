@@ -1,0 +1,20 @@
+{
+  "id": "flow.rebuild",
+  "kind": "flow",
+  "entry": {},
+  "action": {
+    "tool": "rebuild",
+    "args": {}
+  },
+  "reads": [
+    "build"
+  ],
+  "writes": [
+    "build"
+  ],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "version": 1,
+  "notes": "读并写同一个句柄——典型的状态机式流。"
+}

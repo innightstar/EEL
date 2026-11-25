@@ -1,0 +1,18 @@
+{
+  "id": "flow.inspect",
+  "kind": "flow",
+  "entry": {},
+  "action": {
+    "tool": "inspect",
+    "args": {}
+  },
+  "reads": [],
+  "writes": [
+    "cause_known"
+  ],
+  "children": [],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "version": 1,
+  "notes": "诊断步。route.repair-missing-dep 之所以更快，就是因为它把这步省掉了。"
+}

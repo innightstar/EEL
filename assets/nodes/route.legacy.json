@@ -1,0 +1,19 @@
+{
+  "id": "route.legacy",
+  "kind": "route",
+  "entry": {
+    "all_of": [
+      "repo == nonexistent"
+    ]
+  },
+  "action": null,
+  "reads": [],
+  "writes": [],
+  "children": [
+    "flow.obsolete"
+  ],
+  "safe_to_explore": false,
+  "durability": "model_patch",
+  "version": 1,
+  "notes": "死资产样本：入口条件永不成立，用来演示零归因淘汰（usage=0 即可判定）。"
+}

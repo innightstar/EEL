@@ -1,0 +1,22 @@
+{
+  "id": "route.repair-missing-dep",
+  "kind": "route",
+  "entry": {
+    "all_of": [
+      "build == broken",
+      "cause == missing_dep"
+    ]
+  },
+  "action": null,
+  "reads": [],
+  "writes": [],
+  "children": [
+    "flow.install",
+    "flow.rebuild",
+    "flow.tests"
+  ],
+  "safe_to_explore": true,
+  "durability": "invariant",
+  "version": 1,
+  "notes": "入口条件本身就编码了'已经知道是缺依赖'，所以这条路线省掉诊断步。这是路线收益的最干净形态。"
+}

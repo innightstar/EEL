@@ -1,0 +1,21 @@
+{
+  "id": "route.fix-generic",
+  "kind": "route",
+  "entry": {
+    "all_of": [
+      "build == broken"
+    ]
+  },
+  "action": null,
+  "reads": [],
+  "writes": [],
+  "children": [
+    "flow.install",
+    "flow.rebuild",
+    "flow.tests"
+  ],
+  "safe_to_explore": true,
+  "durability": "model_patch",
+  "version": 1,
+  "notes": "反面样本：入口条件过松。cause 不是 missing_dep 时也会误进，然后第一步就失败。误进比漏进危险，且消融看不见风险。"
+}

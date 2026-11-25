@@ -1,0 +1,326 @@
+"""Runner：走路线 / 自由探索 / deviation 标记。
+
+核心语义（§0）：资产是**可选路线**，不是规格。
+- 入口条件成立 → 走路线（第 1 级）
+- 不成立或走失败 → 自由探索（第 2 级），并打 deviation 标记
+- 消融 = 撤回一条高速路 → Agent 回落自由探索（**恢复自然状态**，不是人为干预）
+
+所以消融不产生分布偏移——这是这套结构相对普通消融实验的最大优势。
+"""
+
+from __future__ import annotations
+
+import random
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from .evaluate import Outcome, evaluate, task_done
+from .model import Action, Asset, AssetKind, AssetSet
+from .tools import Toolbox, digest
+from .trace import TraceRecord, Tracer
+
+
+MAX_STEPS_DEFAULT = 12
+
+
+@dataclass
+class RunResult:
+    task_id: str
+    success: bool
+    steps: int
+    confidence: float
+    deviation: bool
+    used_assets: list[str] = field(default_factory=list)
+    state: dict[str, Any] = field(default_factory=dict)
+    trace_path: Path | None = None
+    outcome: Outcome | None = None
+    route: str | None = None
+
+
+class ExploreAgent:
+    """自由探索策略。真实系统里这里就是 LLM，"自行发挥"。
+
+    `waste_prob` 引入冗余步：用来演示噪声地板——探索段的方差是贡献估计的下限。
+    """
+
+    def __init__(self, waste_prob: float = 0.0) -> None:
+        self.waste_prob = waste_prob
+
+    def next_tool(self, state: dict[str, Any], rng: random.Random) -> str:
+        if self.waste_prob > 0 and rng.random() < self.waste_prob:
+            # 冗余动作：再诊断一次（无害但费一步）
+            return "inspect"
+        # 终态优先判断，否则会在 install / rebuild 之间来回振荡
+        if state.get("build") == "ok":
+            return "run_tests"
+        if state.get("build") == "fixed":
+            return "rebuild"
+        if not state.get("cause_known"):
+            return "inspect"
+        cause = state.get("cause")
+        if cause == "missing_dep":
+            return "install"
+        if cause == "stale_cache":
+            return "clear_cache"
+        return "inspect"
+
+
+def _specificity(asset: Asset) -> int:
+    return len(asset.entry.all_of) + len(asset.entry.any_of)
+
+
+def pick_most_specific(assets: AssetSet, matched: list[str]) -> str | None:
+    """最具体的入口条件优先——这是降低"误进"的第一道策略（§2.5）。"""
+    if not matched:
+        return None
+    return sorted(matched, key=lambda aid: (-_specificity(assets[aid]), aid))[0]
+
+
+def _propensity(matched: list[str], chosen: str | None, explore_p: float) -> dict[str, float]:
+    """倾向分必须落 trace：随机化没有倾向分 = 只有方差，没有可识别性。"""
+    prop: dict[str, float] = {}
+    if explore_p > 0:
+        prop["explore"] = explore_p
+    rest = max(0.0, 1.0 - explore_p)
+    if matched and rest > 0:
+        each = rest / len(matched)
+        for m in matched:
+            prop[m] = each
+    elif rest > 0:
+        prop["explore"] = prop.get("explore", 0.0) + rest
+    if chosen is None and "explore" not in prop:
+        prop["explore"] = 1.0
+    total = sum(prop.values())
+    if total > 0:
+        prop = {k: round(v / total, 6) for k, v in prop.items()}
+    return prop
+
+
+class Runner:
+    def __init__(
+        self,
+        assets: AssetSet,
+        toolbox: Toolbox,
+        agent: ExploreAgent | None = None,
+        run_dir: Path | str = Path("runs"),
+        model_version: str = "fake-1",
+        asset_set_commit: str = "dev",
+        evaluator_version: str = "ev-1",
+    ) -> None:
+        self.assets = assets
+        self.toolbox = toolbox
+        self.agent = agent or ExploreAgent()
+        self.run_dir = Path(run_dir)
+        self.model_version = model_version
+        self.asset_set_commit = asset_set_commit
+        self.evaluator_version = evaluator_version
+
+    # ------------------------------------------------------------------
+
+    def run(
+        self,
+        task: dict[str, Any],
+        disabled: frozenset[str] = frozenset(),
+        seed: int = 0,
+        explore_propensity: float = 0.0,
+        max_steps: int = MAX_STEPS_DEFAULT,
+        human_score: float | None = None,
+    ) -> RunResult:
+        task_id = task["id"]
+        state: dict[str, Any] = dict(task["state"])
+        rng = random.Random(seed)
+        trace_path = self.run_dir / f"{task_id}-s{seed}-{uuid.uuid4().hex[:6]}.jsonl"
+        tracer = Tracer(trace_path)
+
+        steps = 0
+        used: list[str] = []
+        deviation = False
+        seq = 0
+
+        # ---- 第 1 级：进路判定 ----
+        matched = self.assets.candidate_routes(
+            state, disabled=disabled, explore_propensity=explore_propensity, rng=rng
+        )
+        route = pick_most_specific(self.assets, matched) if matched else None
+        prop = _propensity(matched, route, explore_propensity)
+
+        if route is not None:
+            route_asset = self.assets[route]
+            basis = route_asset.entry.explain(state)
+            used.append(route)
+            for asset in self.assets.traverse(route, disabled):
+                if asset.action is None:
+                    continue
+                before = {k: state.get(k) for k in asset.reads}
+                outcome = self.toolbox.call(asset.action, state)
+                steps += 1
+                used.append(asset.id)
+                records = self._emit(
+                    tracer,
+                    task_id=task_id,
+                    seq=seq,
+                    point_id=asset.id,
+                    parent_point_id=route,
+                    asset=asset,
+                    candidates=matched,
+                    propensity=prop,
+                    chosen=route,
+                    entry_basis=basis,
+                    before=before,
+                    after={k: state.get(k) for k in asset.writes},
+                    outcome=outcome.ok,
+                )
+                seq += 1
+                del records
+                if not outcome.ok:
+                    deviation = True
+                    tracer.emit(
+                        TraceRecord(
+                            task_id=task_id,
+                            seq=seq,
+                            point_id=asset.id,
+                            parent_point_id=route,
+                            asset_id=asset.id,
+                            deviation=True,
+                            deviation_reason=f"flow failed: {outcome.note}",
+                            candidates=matched,
+                            propensity=prop,
+                            chosen=route,
+                            chosen_prob=prop.get(route),
+                            entry_basis=basis,
+                            model_version=self.model_version,
+                            asset_set_commit=self.asset_set_commit,
+                            evaluator_version=self.evaluator_version,
+                        )
+                    )
+                    seq += 1
+                    break
+            if not deviation and not task_done(state):
+                deviation = True
+                tracer.emit(
+                    TraceRecord(
+                        task_id=task_id,
+                        seq=seq,
+                        point_id=route,
+                        asset_id=route,
+                        deviation=True,
+                        deviation_reason="route finished but task not done",
+                        candidates=matched,
+                        propensity=prop,
+                        chosen=route,
+                        chosen_prob=prop.get(route),
+                        entry_basis=basis,
+                        model_version=self.model_version,
+                        asset_set_commit=self.asset_set_commit,
+                        evaluator_version=self.evaluator_version,
+                    )
+                )
+                seq += 1
+
+        # ---- 第 2 级：自由探索 ----
+        if not task_done(state):
+            while steps < max_steps and not task_done(state):
+                tool = self.agent.next_tool(state, rng)
+                out = self.toolbox.call(Action(tool=tool), state)
+                steps += 1
+                explore_prop = _propensity(matched, None, max(explore_propensity, 0.0))
+                tracer.emit(
+                    TraceRecord(
+                        task_id=task_id,
+                        seq=seq,
+                        point_id=None,
+                        asset_id=None,
+                        asset_source="explore",
+                        candidates=matched + (["explore"] if "explore" not in matched else []),
+                        propensity=explore_prop,
+                        chosen="explore",
+                        chosen_prob=explore_prop.get("explore"),
+                        inputs_digest=digest({"tool": tool}),
+                        output_digest=digest(state),
+                        effect_handles=[],
+                        outcome="ok" if out.ok else "fail",
+                        confidence=None,
+                        confidence_source=None,
+                        deviation=False,
+                        model_version=self.model_version,
+                        asset_set_commit=self.asset_set_commit,
+                        evaluator_version=self.evaluator_version,
+                    )
+                )
+                seq += 1
+
+        evaluated = evaluate(
+            task, state, steps, human_score=human_score,
+            evaluator_version=self.evaluator_version,
+        )
+        return RunResult(
+            task_id=task_id,
+            success=evaluated.success,
+            steps=evaluated.steps,
+            confidence=evaluated.confidence,
+            deviation=deviation,
+            used_assets=used,
+            state=state,
+            trace_path=trace_path,
+            outcome=evaluated,
+            route=route,
+        )
+
+    # ------------------------------------------------------------------
+
+    def _emit(
+        self,
+        tracer: Tracer,
+        *,
+        task_id: str,
+        seq: int,
+        point_id: str,
+        parent_point_id: str | None,
+        asset: Asset,
+        candidates: list[str],
+        propensity: dict[str, float],
+        chosen: str | None,
+        entry_basis: dict[str, bool],
+        before: dict[str, Any],
+        after: dict[str, Any],
+        outcome: bool,
+    ) -> TraceRecord:
+        return tracer.emit(
+            TraceRecord(
+                task_id=task_id,
+                seq=seq,
+                point_id=point_id,
+                parent_point_id=parent_point_id,
+                asset_id=asset.id,
+                asset_version=asset.version,
+                asset_source="internal",
+                candidates=list(candidates),
+                propensity=dict(propensity),
+                chosen=chosen,
+                chosen_prob=propensity.get(chosen) if chosen else None,
+                entry_basis=dict(entry_basis),
+                inputs_digest=digest(before),
+                output_digest=digest(after),
+                effect_handles=list(asset.reads) + list(asset.writes),
+                outcome="ok" if outcome else "fail",
+                confidence=None,
+                confidence_source=None,
+                model_version=self.model_version,
+                asset_set_commit=self.asset_set_commit,
+                evaluator_version=self.evaluator_version,
+            )
+        )
+
+    def run_batch(
+        self,
+        tasks: Iterable[dict[str, Any]],
+        disabled: frozenset[str] = frozenset(),
+        seed0: int = 0,
+        explore_propensity: float = 0.0,
+    ) -> list[RunResult]:
+        return [
+            self.run(task, disabled=disabled, seed=seed0 + i, explore_propensity=explore_propensity)
+            for i, task in enumerate(tasks)
+        ]
