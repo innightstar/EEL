@@ -52,6 +52,8 @@ class ServeResult:
     steps: int = 0
     reason: str = ""
     agent_id: str | None = None
+    # 终态交给调用方：验收/评价要读产物，而不是只听 status
+    state: dict[str, Any] = field(default_factory=dict)
 
     @property
     def succeeded(self) -> bool:
@@ -143,7 +145,7 @@ class ServeRunner:
         if exec_result.unresolved_delegate:
             self.counters.failed += 1
             return ServeResult(task_id, FAILED, exec_result.steps,
-                               exec_result.reason, agent.id)
+                               exec_result.reason, agent.id, dict(state))
         if exec_result.budget_exhausted:
             # 预算耗尽 = 没收敛，不是"工具坏了"——如实记放弃
             return self._abandon(task_id, exec_result.steps, agent.id, state, contract,
@@ -154,7 +156,8 @@ class ServeRunner:
             else:
                 self.counters.aborted += 1
             self.counters.failed += 1
-            return ServeResult(task_id, FAILED, exec_result.steps, exec_result.reason, agent.id)
+            return ServeResult(task_id, FAILED, exec_result.steps, exec_result.reason,
+                               agent.id, dict(state))
 
         # 任务级验收：跑完了不等于做成了。没满足就如实记为"放弃"，不伪装成完成。
         if contract is not None and not contract.satisfied(state):
@@ -162,7 +165,7 @@ class ServeRunner:
                                  "acceptance unmet")
 
         self.counters.done += 1
-        return ServeResult(task_id, DONE, exec_result.steps, "", agent.id)
+        return ServeResult(task_id, DONE, exec_result.steps, "", agent.id, dict(state))
 
     # ------------------------------------------------------------------
     # 执行内核：普通流直接调用，委派流递归进子路由
@@ -248,4 +251,5 @@ class ServeRunner:
     ) -> ServeResult:
         self.counters.abandoned += 1
         detail = contract.describe_unmet(state) if contract is not None else "no contract"
-        return ServeResult(task_id, ABANDONED, steps, f"{why}: {detail}", agent_id)
+        return ServeResult(task_id, ABANDONED, steps, f"{why}: {detail}", agent_id,
+                           dict(state))

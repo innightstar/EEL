@@ -36,6 +36,17 @@ from eel.artifact import ArtifactStore, verify_acceptance  # noqa: E402
 from eel.cost import value_tokens  # noqa: E402
 from eel.distill import candidates, distill  # noqa: E402
 from eel.conflicts import check as check_conflicts, review_queue, stale_knowledge  # noqa: E402
+from eel.eval_adapters import ServeSubject  # noqa: E402
+from eel.evalkit import (  # noqa: E402
+    CallableSubject,
+    Check,
+    Dimension,
+    EvalTask,
+    PluginRegistry,
+    audit as run_audit,
+    run_suite as run_eval_suite,
+    standard_canaries,
+)
 from eel.lifecycle import Lifecycle  # noqa: E402
 from eel.ledger import ReuseLedger  # noqa: E402
 from eel.manifest import compile_agentset  # noqa: E402
@@ -573,7 +584,50 @@ def main() -> None:
         print("  立场：只产出建议，不自动写入。一条反例就改边界，是用单样本过拟合——")
         print("  边界变更要走工厂的评审与准入。")
 
-    hr("16. trace 校验")
+    hr("16. 通用评价层：同一把尺，量别人的 skill")
+    eval_tasks = [
+        EvalTask(id="t1", inputs=TASK_A["state"],
+                 checks=[Check("build_ok", "build", "ok"),
+                         Check("tests_pass", "tests", "pass")]),
+        EvalTask(id="t2", inputs=TASK_A["state"],
+                 checks=[Check("build_ok", "build", "ok")]),
+    ]
+    print("  任务与断言独立于我们的资产 schema：")
+    print(f"    {eval_tasks[0].id}: {[c.name for c in eval_tasks[0].checks]}")
+
+    ours = run_eval_suite(
+        ServeSubject("agent.ours", agentset, demo_toolbox()), eval_tasks, repeats=2)
+    print(f"  我们的 Agent : {ours.describe()}")
+
+    def foreign_skill(inputs, seed):
+        """一个'别人家的 skill'：只知道 inputs，不知道我们的任何结构。"""
+        return {"build": "ok"}
+
+    theirs = run_eval_suite(
+        CallableSubject("skill.theirs", foreign_skill), eval_tasks, repeats=2)
+    print(f"  别人的 skill : {theirs.describe()}")
+    print("  —— 同一个 run_suite、同一套断言，两个完全不同的实现可以直接比。")
+
+    print()
+    print("  权威化的关键一步：用金丝雀证明评价器自己有分辨力")
+    canaries = standard_canaries({"build": "ok", "tests": "pass"}, {})
+    good_audit = run_audit(canaries, eval_tasks, repeats=2)
+    print(f"    {good_audit.describe()}")
+
+    class ClaimTrusting:
+        name = "outcome"
+
+        def evaluate(self, task, obs):
+            return Dimension("outcome", 1.0 if obs.claimed_ok else 0.0)
+
+    bad_audit = run_audit(canaries, eval_tasks, repeats=2,
+                          registry=PluginRegistry([ClaimTrusting()]))
+    print(f"    换成'采信自称成功'的评价器 → {bad_audit.describe()}")
+    print()
+    print("  —— 这一条最重要：连'自称成功但什么都没做'都分不出的评价器，")
+    print("     给外部 skill 打的分没有意义，无论那个分看起来多漂亮。")
+
+    hr("17. trace 校验")
     all_records = []
     for path in sorted(RUN_DIR.glob("*.jsonl")):
         all_records.extend(read_trace(path))
