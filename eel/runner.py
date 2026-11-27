@@ -172,6 +172,22 @@ class Runner:
             for asset in self.assets.traverse(route, disabled):
                 if asset.action is None:
                     continue
+                # 流也可以有入口条件：不满足就**跳过**（不是失败）。
+                # 这让一条路线能带条件分支，例如「只有 cause==test_file_bug 才修测试」。
+                # 以前入口条件只用来选路线，流级别等于没用上。
+                if asset.entry and not asset.entry.is_empty() and not asset.entry.matches(state):
+                    # 记一条 skipped：入口条件不满足而跳过的流必须可观测，
+                    # 否则「为什么没用那条流」永远查不出来。
+                    tracer.emit(TraceRecord(
+                        task_id=task_id, seq=seq, asset_id=asset.id,
+                        entry_basis=asset.entry.explain(state),
+                        outcome="skipped", postcondition_ok=None,
+                        model_version=self.model_version,
+                        asset_set_commit=self.asset_set_commit,
+                        evaluator_version=self.evaluator_version,
+                    ))
+                    seq += 1
+                    continue
                 before = {k: state.get(k) for k in asset.reads}
                 state_before = value_tokens(state)
 

@@ -157,15 +157,41 @@ demo 实测（构造的极端值）：携带 2104 token 日志的任务，直做
 | **环境未重置** | 修好的仓库再跑一次就"无可修"，噪声地板 σ 步数 0→4.24、成功率 σ 0.5 | 噪声地板 / 配对消融都要 `prepare()` 钩子，每次 run 前重置 |
 | **预满足捷径** | 仓库已被上一节修好，任何主体都能拿 outcome 1.0——验的是环境，不是行为 | 每个被评主体用自己的坏仓库，且评价器独立复验 |
 
-真域实测（`scripts/run_real_mission.py`）：
+真域实测（`scripts/run_real_mission.py`，10 类缺陷）：
 
 ```
-三个缺陷（wrong_result / missing_file / import_error）全部 3 步修好，面积 249
-噪声地板 σ = 0（步数 / 面积 / 成功率全零）
-特化就绪度 READY：探索 0% 偏离 0% 实例 3
-编译出 agent.python-repo-fix（锁定 4 个资产，回归集 3）
-serve：status=done，3 步
+10/10 修好，每类 3 步，平均面积 262
+噪声地板 σ = 0（步数 / 面积 / 成功率全零，10 类中最差也为 0）
+特化就绪度 READY：探索 0% 偏离 0% 实例 10
+编译出 agent.python-repo-fix（锁定 5 个资产，回归集 10）
+serve（test_file_bug）：status=done，3 步
 ```
+
+消融在 10 类上有了分辨率——注意 `flow.real-fix-test` **只影响 1/10**：
+
+```
+flow.real-patch      Δsteps=-0.90  步数受影响=9/10  ← 所有实现类缺陷
+flow.real-fix-test   Δsteps=-0.10  步数受影响=1/10  ← 只有 test_file_bug
+flow.real-verify     Δsteps=+0.00  步数受影响=0/10  ← 见下
+```
+
+`flow.real-verify` 的 Δ 为 0 是诚实的异常：删掉它路线自证失败，但我们的探索者
+第一步就补上 verify，所以总步数不变。**它的价值不是"多一步"，而是"没有它路线
+无法自证完成"**——在一个没有能力兜底的探索者那里，它会直接失败。这个数不能
+被读成"verify 没用"。
+
+## 流级入口条件
+
+入口条件以前只用来**选路线**，流级别等于没用上。现在不满足就**跳过该流**（不是
+失败），于是路线可以有条件分支：`flow.real-fix-test` 只在 `cause == test_file_bug`
+时执行，改实现那条流反之。
+
+跳过必须留痕（`outcome="skipped"` 的 trace 记录），否则「为什么没用那条流」查不出来。
+
+**这个改动暴露了一个更贵的问题**：`Runner`（训练期）和 `ServeRunner`（推理期）
+是两套执行器。给 `Runner` 加了跳过逻辑后，训练期能修 `test_file_bug`，推理期
+`serve` 却直接失败——因为另一套执行器没改。真域 + serve 才把它逼出来，
+`tests/test_realm.py::TestServeParity` 现在钉住这条一致性。
 
 最有说服力的一段是金丝雀——同一个评价器，两个主体：
 
@@ -253,7 +279,7 @@ serve：status=done，3 步
 | **M10 可出厂** | ✅ | 特化就绪度（探索占比=硬门槛）· 只编译 READY 的路线 · 回归集取自验证过的实例 |
 | **M11 可回归** | ✅ | 冻结后三项：context shift（比状态+认领者+步数）· 零步假成功 · 多阶段认领互斥 |
 | **M12 可评价** | ✅ | `evalkit` 独立于 eel（AST 测试）· 断言/插件/套件/金丝雀审计 · 同一把尺量外部 skill |
-| **M13 真域闭环** | ✅ | 真坏仓库（3 类缺陷）· 真 subprocess · σ=0 · READY → 编译 → serve 3 步 · 独立复验拦下骗子 |
+| **M13 真域闭环** | ✅ | 真坏仓库（10 类缺陷）· 真 subprocess · σ=0 · 流级条件分支 · READY(10 实例) → 编译 → serve 3 步 |
 
 ## 二十一条已知失效模式
 

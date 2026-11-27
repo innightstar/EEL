@@ -183,6 +183,11 @@ class ServeRunner:
         for asset in assets.traverse(route_id):
             if asset.action is None:
                 continue
+            # 与训练期 Runner 保持同一语义：入口条件不满足的流**跳过**，不算失败。
+            # 两套执行器分歧过一次——训练期能修 test_file_bug，推理期却直接挂，
+            # 因为这里漏了这条判断。真域 + serve 才把它暴露出来。
+            if asset.entry and not asset.entry.is_empty() and not asset.entry.matches(state):
+                continue
             if steps >= budget:
                 return _Exec(False, "step budget exhausted", steps, budget_exhausted=True)
 
