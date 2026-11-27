@@ -51,7 +51,10 @@ class TestTaskContract(unittest.TestCase):
 
     def test_unmet_reports_expected_and_actual(self):
         c = TaskContract(id="t", intent="x", acceptance={"tests": "pass"})
-        self.assertEqual(c.unmet({})["tests"], {"expected": "pass", "actual": None})
+        detail = c.unmet({})["tests"]
+        self.assertEqual(detail["expected"], "pass")
+        self.assertIsNone(detail["actual"])
+        self.assertIn("不存在", detail["reason"])
 
     def test_roundtrip(self):
         c = TaskContract(id="t", intent="i", acceptance={"a": 1}, max_steps=5,

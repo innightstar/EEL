@@ -146,6 +146,45 @@ demo 实测（构造的极端值）：携带 2104 token 日志的任务，直做
 要分开必须引入过程维度。这不是缺陷，是尺子的分辨率上限——写清楚，免得被误读成
 "两者同样差"。
 
+## 断言基底：一套语法，两个使用方
+
+资产的**后置条件 Q** 和评价器的**验收断言**必须共用语法与语义，否则"什么算成立"
+会有两套实现——我们已经吃过一次这种亏（`Runner` 与 `ServeRunner` 分歧）。但
+**所有权必须分开**：评价器不能 import 被评价对象。
+
+所以断言语言单独成包 `assertlang/`：`eel` 与 `eel.evalkit` 都依赖它，谁都不拥有它。
+
+原来那版（`{handle: value}` 纯相等）有三个真缺陷，都修了：
+
+| 缺陷 | 后果 | 现在 |
+|---|---|---|
+| 只能表达相等 | 写不出 `!=` / `in` / `contains` / `exists` | 14 个操作符 + `all` / `any` / `not` |
+| 类型不匹配静默失败 | `str(True) != "true"` 让路由**静默不命中**，无任何报错 | 报出双方类型：`实际 'true'（str）；类型不同：str vs bool` |
+| 拼错 handle 变永久失败 | `{"bulid": "fixed"}` 永远 False，和"工具坏了"一模一样 | `validate_expects(expects, known_handles)` 在写资产时抓住 |
+
+语法：
+
+```python
+{"build": "fixed"}                     # 旧写法，等价于相等
+"tests == pass"                        # 单个原子
+{"all": ["tests == pass", "tries < 3"]}
+{"any": ["tests == pass", "tests == skipped"]}
+{"not": "cause == none"}
+"build in (fixed, ok)"                 # 集合
+"log contains timeout"                 # 子串 / 正则用 matches
+"diagnosis exists"                     # 存在性
+```
+
+两条刻意的设计：
+
+1. **不做布尔表达式解析器。** 文本只写单个原子，组合用 `{"all": ...}`。一个迷你
+   解析器带来的歧义比它省下的字符更贵。
+2. **`absent` 的语义是"handle 不存在"，不是"值是 None"。** 后者写 `== none`。
+   混成一个的话，"没赋值"和"赋成空"就分不开了，而这两种情况的处置完全不同。
+
+`tests/test_verify.py::TestStaticValidation` 用静态校验扫全部 13 个出厂资产，
+证明断言里没有任何悬空 handle——这条测试同时也是"资产没写错"的守门人。
+
 ## 真域验证：真跑一次才知道哪里假
 
 玩具域（`install` / `rebuild`）幂等、无副作用，所以它**测不出**下面三类问题。

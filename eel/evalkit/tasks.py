@@ -13,70 +13,45 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
+
+import assertlang
 
 from .subject import Observation
 
 
-STATE = "state"
-ARTIFACT = "artifact"
-METRIC = "metric"
+STATE = assertlang.STATE
+ARTIFACT = assertlang.ARTIFACT
+METRIC = assertlang.METRIC
 
-OPS = ("==", "!=", ">=", "<=", ">", "<", "contains")
-
-
-def _resolve(obs: Observation, kind: str, handle: str) -> Any:
-    if kind == METRIC:
-        return getattr(obs, handle, None)
-    if kind == ARTIFACT:
-        return obs.artifacts.get(handle)
-    # 支持点分路径
-    cur: Any = obs.state
-    for part in handle.split("."):
-        if isinstance(cur, dict) and part in cur:
-            cur = cur[part]
-        else:
-            return None
-    return cur
+# 操作符只有一份定义：与资产的 Q 共用，避免"训练期通过、评价期不通过"这类分歧。
+OPS = assertlang.OPS
 
 
 @dataclass
 class Check:
     name: str
     handle: str
-    value: Any
+    value: Any = None
     kind: str = STATE
     op: str = "=="
     weight: float = 1.0
 
     def __post_init__(self) -> None:
-        if self.op not in OPS:
-            raise ValueError(f"未知操作符 {self.op!r}，可用：{OPS}")
-        if self.kind not in (STATE, ARTIFACT, METRIC):
-            raise ValueError(f"未知断言类型 {self.kind!r}")
+        # 构造时就校验，而不是等到求值才静默 False。
+        self._atom()
+
+    def _atom(self) -> "assertlang.Atom":
+        return assertlang.Atom(self.handle, self.op, self.value, self.kind)
+
+    def verdict(self, obs: Observation) -> "assertlang.Verdict":
+        metrics = {k: v for k, v in asdict(obs).items() if k != "artifacts"}
+        return assertlang.evaluate(self._atom(), obs.state,
+                                   artifacts=obs.artifacts, metrics=metrics)
 
     def passes(self, obs: Observation) -> bool:
-        actual = _resolve(obs, self.kind, self.handle)
-        try:
-            if self.op == "==":
-                return actual == self.value
-            if self.op == "!=":
-                return actual != self.value
-            if self.op == "contains":
-                return actual is not None and self.value in actual
-            if actual is None:
-                return False
-            if self.op == ">=":
-                return actual >= self.value
-            if self.op == "<=":
-                return actual <= self.value
-            if self.op == ">":
-                return actual > self.value
-            if self.op == "<":
-                return actual < self.value
-        except TypeError:
-            return False
-        return False
+        return self.verdict(obs).ok
 
     def to_dict(self) -> dict[str, Any]:
         return {

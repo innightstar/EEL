@@ -11,7 +11,7 @@ from eel.model import AssetSet  # noqa: E402
 from eel.runner import ExploreAgent, Runner  # noqa: E402
 from eel.tools import StepOutcome, demo_toolbox  # noqa: E402
 from eel.trace import read_trace  # noqa: E402
-from eel.verify import check_expects, describe_failures  # noqa: E402
+from eel.verify import check_expects, describe_failures, validate_expects  # noqa: E402
 
 NODES = ROOT / "assets" / "nodes"
 
@@ -35,15 +35,54 @@ class TestCheckExpects(unittest.TestCase):
     def test_mismatch_reports_actual_and_expected(self):
         ok, failures = check_expects({"build": "fixed"}, {"build": "broken"})
         self.assertFalse(ok)
-        self.assertEqual(failures["build"], {"expected": "fixed", "actual": "broken"})
+        self.assertEqual(failures["build"]["expected"], "fixed")
+        self.assertEqual(failures["build"]["actual"], "broken")
+        self.assertIn("实际", failures["build"]["reason"])
 
     def test_missing_handle_is_mismatch(self):
         ok, failures = check_expects({"tests": "pass"}, {})
         self.assertFalse(ok)
         self.assertIsNone(failures["tests"]["actual"])
+        self.assertIn("不存在", failures["tests"]["reason"])
+
+    def test_type_mismatch_is_reported_not_silent(self):
+        """`str(True) != "true"` 曾经静默不成立——现在必须报出双方类型。"""
+        ok, failures = check_expects({"flag": "true"}, {"flag": True})
+        self.assertFalse(ok)
+        self.assertIn("bool", failures["flag"]["reason"])
+
+    def test_new_syntax_is_accepted(self):
+        ok, _ = check_expects({"all": ["tries < 3", "build == fixed"]},
+                              {"tries": 2, "build": "fixed"})
+        self.assertTrue(ok)
+        ok, failures = check_expects({"any": ["tests == pass", "tests == skipped"]},
+                                     {"tests": "fail"})
+        self.assertFalse(ok)
+        self.assertTrue(failures)
 
     def test_describe(self):
         self.assertIn("expected", describe_failures({"a": {"expected": 1, "actual": 2}}))
+
+
+class TestStaticValidation(unittest.TestCase):
+    """拼错的 handle 会变成永久失败，看起来和"工具坏了"一模一样。"""
+
+    def test_shipped_assets_reference_real_handles(self):
+        assets = AssetSet.load(NODES)
+        known: set[str] = set(TASK_A["state"])
+        for asset in assets:
+            known.update(asset.writes)
+            known.update(asset.reads)
+        problems: list[str] = []
+        for asset in assets:
+            if asset.expects:
+                problems.extend(validate_expects(asset.expects, known))
+        self.assertEqual(problems, [], f"资产里有悬空断言：{problems}")
+
+    def test_typo_is_caught_before_it_becomes_a_permanent_failure(self):
+        problems = validate_expects({"bulid": "fixed"}, {"build"})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("bulid", problems[0])
 
 
 class TestPostconditionInRunner(unittest.TestCase):
