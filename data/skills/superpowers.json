@@ -1,0 +1,14 @@
+{
+  "id": "superpowers",
+  "name": "superpowers",
+  "source": "https://github.com/obra/superpowers",
+  "evidence": "docs",
+  "domain": "code.repair",
+  "produces": [
+    "methodology_skill"
+  ],
+  "requires": [
+    "coding_agent"
+  ],
+  "notes": "仓库描述：agentic skills framework & software development methodology。是方法论脚手架，不承诺产出构建结果。"
+}

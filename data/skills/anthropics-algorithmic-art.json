@@ -1,0 +1,12 @@
+{
+  "id": "anthropics-algorithmic-art",
+  "name": "algorithmic-art",
+  "source": "https://github.com/anthropics/skills/tree/main/skills/algorithmic-art",
+  "evidence": "listing",
+  "domain": "art.generative",
+  "produces": [
+    "generative_art"
+  ],
+  "requires": [],
+  "notes": "放在这里是为了演示 N/A：我们的任务集里没有这个域，它应当被判为「不适用」，而不是 0 分。"
+}

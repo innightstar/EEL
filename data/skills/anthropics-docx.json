@@ -1,0 +1,12 @@
+{
+  "id": "anthropics-docx",
+  "name": "docx",
+  "source": "https://github.com/anthropics/skills/tree/main/skills/docx",
+  "evidence": "listing",
+  "domain": "doc.word",
+  "produces": [
+    "docx"
+  ],
+  "requires": [],
+  "notes": "目录名即能力声明。未见正文（GitHub 正文页在本环境不可达）。"
+}

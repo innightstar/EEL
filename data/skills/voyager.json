@@ -1,0 +1,15 @@
+{
+  "id": "voyager",
+  "name": "Voyager",
+  "source": "https://github.com/MineDojo/Voyager",
+  "evidence": "docs",
+  "domain": "embodied",
+  "produces": [
+    "executable_skill",
+    "verification"
+  ],
+  "requires": [
+    "minecraft_runtime"
+  ],
+  "notes": "仓库描述：An Open-Ended Embodied Agent with LLMs。技能是 JS 函数，靠环境反馈自验证。"
+}

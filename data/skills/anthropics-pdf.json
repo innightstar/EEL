@@ -1,0 +1,12 @@
+{
+  "id": "anthropics-pdf",
+  "name": "pdf",
+  "source": "https://github.com/anthropics/skills/tree/main/skills/pdf",
+  "evidence": "listing",
+  "domain": "doc.pdf",
+  "produces": [
+    "pdf"
+  ],
+  "requires": [],
+  "notes": "同上。"
+}

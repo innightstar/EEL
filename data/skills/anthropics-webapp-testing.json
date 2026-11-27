@@ -1,0 +1,14 @@
+{
+  "id": "anthropics-webapp-testing",
+  "name": "webapp-testing",
+  "source": "https://github.com/anthropics/skills/tree/main/skills/webapp-testing",
+  "evidence": "listing",
+  "domain": "web.test",
+  "produces": [
+    "test_report"
+  ],
+  "requires": [
+    "running_webapp"
+  ],
+  "notes": "保守只记 test_report；截图能力未在目录名中体现，不替它声明。"
+}

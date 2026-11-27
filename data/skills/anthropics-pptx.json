@@ -1,0 +1,12 @@
+{
+  "id": "anthropics-pptx",
+  "name": "pptx",
+  "source": "https://github.com/anthropics/skills/tree/main/skills/pptx",
+  "evidence": "listing",
+  "domain": "doc.deck",
+  "produces": [
+    "pptx"
+  ],
+  "requires": [],
+  "notes": "同上。"
+}

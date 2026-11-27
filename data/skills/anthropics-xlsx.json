@@ -1,0 +1,12 @@
+{
+  "id": "anthropics-xlsx",
+  "name": "xlsx",
+  "source": "https://github.com/anthropics/skills/tree/main/skills/xlsx",
+  "evidence": "listing",
+  "domain": "doc.sheet",
+  "produces": [
+    "xlsx"
+  ],
+  "requires": [],
+  "notes": "同上。"
+}

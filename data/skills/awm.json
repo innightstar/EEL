@@ -1,0 +1,14 @@
+{
+  "id": "awm",
+  "name": "AWM",
+  "source": "https://github.com/zorazrw/agent-workflow-memory",
+  "evidence": "docs",
+  "domain": "web.test",
+  "produces": [
+    "workflow"
+  ],
+  "requires": [
+    "web_navigation"
+  ],
+  "notes": "仓库描述：AWM: Agent Workflow Memory。产出可复用 workflow，不直接产出测试报告。"
+}

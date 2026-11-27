@@ -1,0 +1,17 @@
+{
+  "id": "eel-dep-repair",
+  "name": "eel:dep-repair",
+  "source": "本仓库 eel-replica（assets/nodes/route.repair-missing-dep）",
+  "evidence": "executed",
+  "domain": "code.repair",
+  "produces": [
+    "build_ok",
+    "tests_pass"
+  ],
+  "requires": [
+    "repo",
+    "build",
+    "cause"
+  ],
+  "notes": "我们自己的特化 Agent，经 evalkit 真实执行并评分。作为参照基准，不参与对外排名。"
+}
