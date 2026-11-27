@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
 import time
 import urllib.parse
@@ -29,8 +30,14 @@ API = "https://api.skillhub.cn/api/skills"
 UA = "eel-replica/0.1 (skill catalog probe; contact: local)"
 
 
-def fetch_page(page: int, page_size: int, timeout: float = 20.0) -> tuple[list[dict], int]:
-    query = urllib.parse.urlencode({"page": page, "pageSize": page_size})
+def fetch_page(
+    page: int, page_size: int, keyword: str = "", timeout: float = 20.0
+) -> tuple[list[dict], int]:
+    params = {"page": page, "pageSize": page_size}
+    if keyword:
+        # 实测：只有 `keyword` 生效；q / search / kw / query / name / term 全被忽略
+        params["keyword"] = keyword
+    query = urllib.parse.urlencode(params)
     req = urllib.request.Request(f"{API}?{query}", headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
@@ -45,6 +52,12 @@ def main() -> None:
     ap.add_argument("--pages", type=int, default=5)
     ap.add_argument("--page-size", type=int, default=50)
     ap.add_argument("--sleep", type=float, default=0.8)
+    ap.add_argument("--keyword", default="")
+    ap.add_argument(
+        "--random-pages", type=int, default=0,
+        help="随机翻页抽样。顺序翻页只代表默认排序，不是全站分布。",
+    )
+    ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", default="data/skillhub/skills.jsonl")
     args = ap.parse_args()
 
@@ -54,10 +67,21 @@ def main() -> None:
     total = 0
     seen: set[str] = set()
     rows: list[SkillRecord] = []
+
+    page_numbers: list[int]
+    if args.random_pages > 0:
+        _, total = fetch_page(1, args.page_size, args.keyword)
+        max_page = max(1, total // max(args.page_size, 1))
+        rng = random.Random(args.seed)
+        page_numbers = sorted(rng.sample(range(1, max_page + 1),
+                                         min(args.random_pages, max_page)))
+    else:
+        page_numbers = list(range(1, args.pages + 1))
+
     with out.open("w", encoding="utf-8") as fh:
-        for page in range(1, args.pages + 1):
+        for step, page in enumerate(page_numbers, start=1):
             try:
-                skills, total = fetch_page(page, args.page_size)
+                skills, total = fetch_page(page, args.page_size, args.keyword)
             except Exception as exc:  # 单页失败不该毁掉整次采集
                 print(f"[page {page}] 失败：{exc}")
                 continue
@@ -68,7 +92,8 @@ def main() -> None:
                 seen.add(rec.slug)
                 rows.append(rec)
                 fh.write(json.dumps(rec.to_dict(), ensure_ascii=False) + "\n")
-            print(f"[page {page}] +{len(skills)} 累计唯一 {len(seen)} / 全站 {total}")
+            print(f"[{step}/{len(page_numbers)} page={page}] +{len(skills)} "
+                  f"累计唯一 {len(seen)} / 全站 {total}")
             time.sleep(args.sleep)
 
     print()

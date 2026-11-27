@@ -31,9 +31,30 @@ GET https://api.skillhub.cn/api/skills
 | `pageSize` | **生效** | `pageSize=1/2/3/5` 分别返回 1/2/3/5 条 |
 | `page` | **生效** | `page=2&pageSize=3` 返回的是第二组的条目，与第 1 页不重合 |
 | `q` | **被忽略** | `?q=docx&pageSize=3` 返回的仍是默认列表（MAA / 隔墙 / 耕地），与关键词无关 |
+| **`keyword`** | **生效** | `?keyword=招投标` → `total` 从 243285 降到 3660，前 5 条标题全部含该词 |
 
-推测（**未验证**）：搜索可能走另一个端点或用别的参数名（`keyword` / `search` / `kw`）。
-在拿到正确参数前，不要假设 `q` 可用。
+其余候选参数实测均被忽略：`search` / `kw` / `query` / `name` / `term`
+（探测脚本：`scripts/probe_search.py`）。
+
+## 二点半、抽样方式本身就是结论的一部分
+
+这一点比参数发现更重要，单独成节：
+
+| 指标 | 顺序翻页（默认排序前 594 条） | 随机翻页（20 页 / 1995 条） |
+|---|---|---|
+| 自包含率 | 20% | **76%** |
+| `enterprise` 占比 | 77% | 38% |
+| `business-ops` 占比 | 58% | 13% |
+| 下载量 p50 | 10853 | **608** |
+| 下载量 max | 12348278 | 30458 |
+
+**默认排序把高下载、企业向、需 API key 的技能推到前列。** 顺序采样会把自包含率
+从 76% 低估到 20%，把下载中位数高估 18 倍。详见
+[reports/skillhub-corpus.md](../reports/skillhub-corpus.md) 第六节。
+
+对评价体系的含义：**把「默认排序的前 N 条」当成「全部」来排名**，是评价系统最常见、
+也最难自查的偏差——因为它没有任何报错。
+
 
 ## 三、字段与稳定性
 
@@ -88,11 +109,18 @@ GET https://api.skillhub.cn/api/skills
 （没有 `produces` / `expects` / 前置条件）。要评"能不能产出要求的产物"，
 必须读 SKILL.md 手工标注——这就是 `eel/skillcard.py` 里 `produces` 必须人填的原因。
 
-## 五、下一步（需要本机执行）
+## 五、下一步
+
+采集已完成（`data/skillhub/`，5497 条，含 1995 条随机样本）。要继续推进：
 
 ```bash
-# 我无法在这里联网跑循环，所以翻页采集必须在你的环境里做
-python scripts/fetch_skillhub.py --pages 20 --page-size 50 --out data/skillhub/skills.jsonl
+# 重采集（目录是活的，每次结论都要带采集时点）
+python scripts/fetch_skillhub.py --random-pages 20 --page-size 100 --out data/skillhub/random.jsonl
+
+# 重出统计
+python scripts/report_skillhub.py
 ```
 
-脚本只读 API、只写本地 JSONL，**不执行任何技能、不安装任何东西**。
+还没做的：**能力评价**。API 不提供 `produces`，所以「能不能产出要求的产物」
+必须读 SKILL.md 人工标注（`eel/skillcard.py` 的 `produces` 字段）。
+
