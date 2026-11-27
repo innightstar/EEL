@@ -89,10 +89,22 @@ def noise_floor(
     repeats: int = 5,
     seed0: int = 0,
     disabled: frozenset[str] = frozenset(),
+    prepare: Any = None,
 ) -> NoiseFloor:
-    """空消融：不删任何东西，同一配置重跑 N 次，量它的方差。"""
+    """空消融：不删任何东西，同一配置重跑 N 次，量它的方差。
+
+    `prepare` 是**环境重置钩子**——对真域它不是可选项。如果任务会改变环境
+    （坏仓库被修好了），重跑就是在"已经修好的世界"上再来一次，方差会大得
+    毫无意义：实测步数 σ 从 0 涨到 4.24、成功率 σ 0.5。玩具域幂等，所以这个
+    问题在玩具域永远看不见。
+    """
     results = [
-        runner.run(task, disabled=disabled, seed=seed0 + i) for i in range(repeats)
+        runner.run(
+            prepare() if prepare is not None else task,
+            disabled=disabled,
+            seed=seed0 + i,
+        )
+        for i in range(repeats)
     ]
     summary = summarize(results)
     all_same = len({r.success for r in results}) <= 1
@@ -136,14 +148,22 @@ def paired_ablation(
     asset_id: str,
     repeats: int = 5,
     seed0: int = 0,
+    prepare: Any = None,
 ) -> PairedAblation:
-    """配对消融：同 seed 跑两次，一次带资产，一次删掉它。"""
+    """配对消融：同 seed 跑两次，一次带资产，一次删掉它。
+
+    `prepare` 每次 run 前都要调（两次都调）——否则第二个 run 看到的是第一个
+    run 改过的环境，"配对"就名不副实。
+    """
     base: list[RunResult] = []
     ablated: list[RunResult] = []
     for i in range(repeats):
         seed = seed0 + i
-        base.append(runner.run(task, seed=seed))
-        ablated.append(runner.run(task, disabled=frozenset({asset_id}), seed=seed))
+        base.append(runner.run(prepare() if prepare is not None else task, seed=seed))
+        ablated.append(
+            runner.run(prepare() if prepare is not None else task,
+                       disabled=frozenset({asset_id}), seed=seed)
+        )
     d_steps = [b.steps - a.steps for b, a in zip(base, ablated)]
     d_area = [b.area - a.area for b, a in zip(base, ablated)]
     d_succ = [
