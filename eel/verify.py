@@ -64,3 +64,8 @@ def validate_expects(expects: Any, known_handles: set[str] | list[str]) -> list[
     一模一样。这是本项目里最难自查的一类 bug，所以要在写资产时就拦住。
     """
     return assertlang.validate(assertlang.parse(expects), known_handles)
+
+
+def _known_handles_of(expects: Any) -> list[str]:
+    """断言里引用到的 handle 名（给优化器判断"谁消费了这个句柄"用）。"""
+    return assertlang.handles_in(assertlang.parse(expects))
