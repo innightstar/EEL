@@ -22,6 +22,7 @@ from eel.phase import (  # noqa: E402
     HUMAN,
     MODEL,
     MUTATION,
+    NO_REDUNDANCY,
     SEARCH,
     MutationAttempt,
     assess,
@@ -130,6 +131,18 @@ class TestBottleneckKinds(unittest.TestCase):
         self.assertEqual(verdict.actor, MODEL)
         self.assertIn("加搜索预算无用", verdict.reason)
 
+    def test_destructive_only_failures_mean_no_redundancy(self):
+        """盲删必然破坏 Q——那是"没有冗余"，不是"模型做不到"。"""
+        destructive = [
+            MutationAttempt(f"d{i}", postcondition_failed=True, trials=3,
+                            intent_preserves_q=False)
+            for i in range(5)
+        ]
+        verdict = assess(_clean_assets(), _traces(), destructive, stall_rounds=5)
+        self.assertEqual(verdict.bottleneck_kind, NO_REDUNDANCY)
+        self.assertEqual(verdict.actor, HUMAN)
+        self.assertIn("不是换模型", verdict.reason)
+
     def test_passing_but_no_gain_means_search_bottleneck(self):
         verdict = assess(_clean_assets(), _traces(), _bad_attempts(5, q_fail=False),
                          stall_rounds=5)
@@ -138,10 +151,14 @@ class TestBottleneckKinds(unittest.TestCase):
         self.assertEqual(verdict.actor, HUMAN)
         self.assertIn("局部最优", verdict.reason)
 
-    def test_majority_decides(self):
-        mixed = _bad_attempts(3, q_fail=True) + _bad_attempts(2, q_fail=False)
+    def test_preserving_failures_outrank_destructive_ones(self):
+        mixed = [MutationAttempt(f"p{i}", postcondition_failed=True, trials=3,
+                                 intent_preserves_q=True) for i in range(3)]
+        mixed += [MutationAttempt(f"d{i}", postcondition_failed=True, trials=3,
+                                  intent_preserves_q=False) for i in range(2)]
         verdict = assess(_clean_assets(), _traces(), mixed, stall_rounds=5)
         self.assertEqual(verdict.bottleneck_kind, CAPABILITY)
+        self.assertEqual(verdict.evidence["q_preserving_failures"], 3)
 
     def test_only_recent_rounds_matter(self):
         old_good = [MutationAttempt(f"old{i}", gain_area=99.0, trials=3) for i in range(5)]

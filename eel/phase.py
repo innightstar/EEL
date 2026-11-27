@@ -47,6 +47,7 @@ BOTTLENECK = "bottleneck"              # 变异已无增益
 # 瓶颈类型
 CAPABILITY = "capability"              # 工具/模型做不到
 SEARCH = "search"                      # 空间里没搜到
+NO_REDUNDANCY = "no_redundancy"        # 路线没有冗余可删（破坏性变异全失败）
 
 # 下一步该谁干
 DIRECTED = "directed"
@@ -64,10 +65,18 @@ class MutationAttempt:
     gain_success: float = 0.0     # 成功率提升
     postcondition_failed: bool = False
     trials: int = 0
+    # 这个变异是否**意图保持 Q**。盲删一条必需步骤必然破坏 Q，那说明"没有冗余"，
+    # 不说明"模型做不到"。不区分的话，一串盲删会全部被判成能力瓶颈。
+    intent_preserves_q: bool = True
 
     @property
     def useful(self) -> bool:
-        return self.gain_area > 0 or self.gain_success > 0
+        """有增益**且**没破坏 Q 才算赢。
+
+        只比面积会得出荒谬结论：删掉验收那一步总能省面积，但它让路线自证不了，
+        这种"赢"必须被排除，否则状态机永远到不了瓶颈。
+        """
+        return not self.postcondition_failed and (self.gain_area > 0 or self.gain_success > 0)
 
     def describe(self) -> str:
         kind = "Q 失败" if self.postcondition_failed else f"增益 {self.gain_area:+.0f} 面积"
@@ -159,21 +168,34 @@ def assess(
             evidence={"winners": [a.candidate for a in winners]},
         )
 
-    # 连续 stall_rounds 次无增益：区分能力瓶颈与搜索瓶颈
+    # 连续 stall_rounds 次无增益：区分瓶颈类型
     q_failures = sum(1 for a in recent if a.postcondition_failed)
-    majority_q = q_failures * 2 >= len(recent)
-    kind = CAPABILITY if majority_q else SEARCH
+    meaningful = [a for a in recent if a.intent_preserves_q]
+    meaningful_fail = sum(1 for a in meaningful if a.postcondition_failed)
     evidence = {
         "tried": len(history),
         "last_rounds": [a.describe() for a in recent],
         "q_failures": q_failures,
+        "q_preserving_attempts": len(meaningful),
+        "q_preserving_failures": meaningful_fail,
         "best_gain_area": max((a.gain_area for a in recent), default=0.0),
     }
-    if kind is CAPABILITY:
-        reason = (f"最近 {stall_rounds} 次变异里 {q_failures} 次在 Q 上就失败 → "
-                  f"当前工具集做不到，加搜索预算无用，该换模型或加工具")
+
+    if meaningful and meaningful_fail * 2 >= len(meaningful):
+        kind = CAPABILITY
+        reason = (f"最近 {stall_rounds} 次里，{meaningful_fail}/{len(meaningful)} 次"
+                  f"**意图保持 Q** 的变异仍然在 Q 上失败 → 当前工具集做不到，"
+                  f"加搜索预算无用，该换模型或加工具")
         actor = MODEL
+    elif q_failures == len(recent) and not meaningful:
+        # 破坏性变异全部失败：这不是能力问题，是**这条路线没有冗余**
+        kind = NO_REDUNDANCY
+        reason = (f"最近 {stall_rounds} 次全是破坏性变异（盲删），且全部让路线不自足 "
+                  f"→ 路线没有冗余可删。该换变异算子（合并步骤 / 换工具 / 收窄边界），"
+                  f"不是换模型")
+        actor = HUMAN
     else:
+        kind = SEARCH
         reason = (f"最近 {stall_rounds} 次变异的 Q 都过了，但成本没有下降 → "
                   f"已在局部最优，该换变异算子或人工看结构")
         actor = HUMAN
