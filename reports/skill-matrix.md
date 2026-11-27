@@ -37,7 +37,7 @@ algorithmic-art          N/A（该卡不声明适用此域）
 | skill | 适用域 | 覆盖 | 缺 | 证据 | 来源 |
 |---|---|---|---|---|---|
 | Voyager | embodied | 2/2 | — | docs | [https://github.com/MineDojo/Voyager](https://github.com/MineDojo/Voyager) |
-| eel:dep-repair | code.repair | 2/2 | — | executed | [本仓库 eel-replica（assets/nodes/route.repair-missing-dep）](本仓库 eel-replica（assets/nodes/route.repair-missing-dep）) |
+| eel:dep-repair | code.repair | 2/2 | — | executed | 本仓库 eel-replica（assets/nodes/route.repair-missing-dep） |
 | pdf | doc.pdf | 1/1 | — | listing | [https://github.com/anthropics/skills/tree/main/skills/pdf](https://github.com/anthropics/skills/tree/main/skills/pdf) |
 | pptx | doc.deck | 1/1 | — | listing | [https://github.com/anthropics/skills/tree/main/skills/pptx](https://github.com/anthropics/skills/tree/main/skills/pptx) |
 | xlsx | doc.sheet | 1/1 | — | listing | [https://github.com/anthropics/skills/tree/main/skills/xlsx](https://github.com/anthropics/skills/tree/main/skills/xlsx) |

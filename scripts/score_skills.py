@@ -91,9 +91,11 @@ def render(cards, rows) -> str:
         card = row.card
         score = "N/A" if row.score is None else f"{len(row.covered)}/{row.in_domain}"
         missed = ", ".join(row.missed) or "—"
+        src = (f"[{card.source}]({card.source})"
+               if card.source.startswith("http") else card.source)
         lines.append(
             f"| {card.name} | {card.domain} | {score} | {missed} | "
-            f"{card.evidence} | [{card.source}]({card.source}) |"
+            f"{card.evidence} | {src} |"
         )
 
     lines += [
