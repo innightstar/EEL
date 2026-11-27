@@ -11,11 +11,25 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Iterator
+
+
+def _as_origin(raw: Any) -> dict[str, Any]:
+    """origin 允许写成字符串（例如合并产的 `"merged"`），统一归一成 dict。
+
+    之前 from_dict 直接 `dict(raw)`，遇到字符串会抛 ValueError——这类"类型放宽了
+    但序列化没跟上"的问题，只在真实换域时才会暴露。
+    """
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw:
+        return {"source": raw}
+    return {}
 
 
 class AssetKind(str, Enum):
@@ -192,7 +206,12 @@ class Asset:
     entry: Precondition = field(default_factory=Precondition)
     why: Rationale = field(default_factory=Rationale)
     action: Action | None = None
-    expects: dict[str, Any] = field(default_factory=dict)  # 后置条件 {handle: 期望值}
+    # 后置条件。三种写法都合法（见 assertlang）：
+    #   {"handle": 值}               旧写法，等价于相等
+    #   ["tests == pass", ...]       新写法，单条原子
+    #   {"all": [...], "any": [...]} 复合
+    # 不能只当 dict —— 换用新写法后 `dict(self.expects)` 会直接崩。
+    expects: Any = field(default_factory=dict)
     reads: list[str] = field(default_factory=list)   # 读取的外部状态句柄
     writes: list[str] = field(default_factory=list)  # 写入的外部状态句柄
     children: list[str] = field(default_factory=list)
@@ -233,13 +252,13 @@ class Asset:
             "entry": self.entry.to_dict(),
             "why": self.why.to_dict(),
             "action": self.action.to_dict() if self.action else None,
-            "expects": dict(self.expects),
+            "expects": copy.deepcopy(self.expects),
             "reads": list(self.reads),
             "writes": list(self.writes),
             "children": list(self.children),
             "safe_to_explore": self.safe_to_explore,
             "durability": self.durability.value,
-            "origin": dict(self.origin),
+            "origin": copy.deepcopy(self.origin),
             "invalid_when": list(self.invalid_when),
             "version": self.version,
             "notes": self.notes,
@@ -254,13 +273,13 @@ class Asset:
             entry=Precondition.from_dict(raw.get("entry")),
             why=Rationale.from_dict(raw.get("why")),
             action=Action.from_dict(action) if action else None,
-            expects=dict(raw.get("expects") or {}),
+            expects=copy.deepcopy(raw.get("expects") or {}),
             reads=list(raw.get("reads", [])),
             writes=list(raw.get("writes", [])),
             children=list(raw.get("children", [])),
             safe_to_explore=bool(raw.get("safe_to_explore", True)),
             durability=Durability(raw.get("durability", "invariant")),
-            origin=dict(raw.get("origin") or {}),
+            origin=_as_origin(raw.get("origin")),
             invalid_when=list(raw.get("invalid_when") or []),
             version=int(raw.get("version", 1)),
             notes=raw.get("notes", ""),

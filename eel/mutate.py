@@ -147,7 +147,7 @@ def plan_merge(
         entry=Precondition(all_of=list(a.entry.all_of), any_of=list(a.entry.any_of)),
         invalid_when=inherited,
         durability=weaker,
-        origin="merged",
+        origin={"source": "merged", "parents": [a_id, b_id]},
         notes=(f"由 {a_id} + {b_id} 合并而来（候选，未经准入）。"
                f"子流说法见 {[k.id for k in knowledge]}"),
     )

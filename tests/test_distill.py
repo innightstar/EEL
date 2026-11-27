@@ -49,7 +49,7 @@ class TestDistillOne(unittest.TestCase):
         d = distill_one(src, {"dep-repair"}, commit="abc123")
         claim = d.knowledge.why.claim
         self.assertIn("dep-repair", claim)
-        self.assertIn("build=fixed", claim)
+        self.assertIn("build == fixed", claim)
 
     def test_provenance_recorded(self):
         src = self.assets["flow.tests"]

@@ -54,9 +54,13 @@ def combine_channels(
     }
 
 
-def objective_channel(state: dict[str, Any]) -> float:
-    """客观通道：完全由 trace / 终态算出，因此可重算、可回填。"""
-    if state.get("tests") == "pass":
+def objective_channel(state: dict[str, Any], done_expr: Any = None) -> float:
+    """客观通道：完全由 trace / 终态算出，因此可重算、可回填。
+
+    注意 1.0 的判据是**任务自己声明的完成条件**，不再是写死的 `tests == pass`。
+    下面两档（build ok / fixed）是玩具域的中间分，仅作向后兼容的部分分。
+    """
+    if task_done(state, done_expr):
         return 1.0
     if state.get("build") == "ok":
         return 0.6
@@ -71,11 +75,14 @@ def evaluate(
     steps: int,
     human_score: float | None = None,
     evaluator_version: str = "ev-1",
+    done_expr: Any = None,
 ) -> Outcome:
     """任务级评估。success 是硬信号（质量第一序），confidence 是软信号（测量权重）。"""
-    objective = objective_channel(state)
+    if done_expr is None:
+        done_expr = task.get("done")
+    objective = objective_channel(state, done_expr)
     confidence, weights = combine_channels(objective, human_score)
-    success = state.get("tests") == "pass"
+    success = task_done(state, done_expr)
     return Outcome(
         success=success,
         confidence=confidence,
@@ -86,5 +93,15 @@ def evaluate(
     )
 
 
-def task_done(state: dict[str, Any]) -> bool:
-    return state.get("tests") == "pass"
+def task_done(state: dict[str, Any], expr: Any = None) -> bool:
+    """任务是否完成。
+
+    以前这里写死 `state["tests"] == "pass"`——那是**玩具域**的判据，却进了核心。
+    换到技能模仿域（完成标志是 `verified`）时，路线跑完、每步后置条件都过，
+    却被判 "route finished but task not done"，白跑一遍才发现。
+
+    现在由任务自己声明完成条件（复用断言语言），默认值保持向后兼容。
+    """
+    import assertlang
+
+    return assertlang.evaluate(assertlang.parse(expr or "tests == pass"), state).ok

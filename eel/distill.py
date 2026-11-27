@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 from collections import Counter
@@ -45,9 +46,14 @@ def _slug(text: str) -> str:
 
 def _claim_from_fields(asset: Asset, validated_on: Iterable[str]) -> str:
     """由结构化字段拼出 claim —— 不引入新信息，因此不会失真。"""
+    import assertlang
+
     classes = ", ".join(sorted(validated_on)) or "（未跨类验证）"
     cond = " 且 ".join(asset.entry.all_of) if asset.entry.all_of else "无需额外前提"
-    promise = ", ".join(f"{k}={v}" for k, v in asset.expects.items()) or "（无后置条件）"
+    # expects 有三种合法写法（dict / list / 复合），统一交给断言语言来描述。
+    # 这里原本写 `asset.expects.items()`，换成 list 写法就直接崩了。
+    promise = (assertlang.describe(assertlang.parse(asset.expects))
+               if asset.expects else "（无后置条件）")
     return f"在 {classes} 类任务上：当 {cond} 成立时，执行 {asset.id} 可达成 {promise}"
 
 
@@ -77,7 +83,9 @@ def distill_one(
             hypothesis=asset.why.hypothesis,
         ),
         action=None,                       # 知识没有可执行绑定
-        expects=dict(asset.expects),       # Q 从"后置条件"降级为"可校验预测"
+        # Q 从"后置条件"降级为"可校验预测"。这里必须原样搬运，不能 dict()：
+        # expects 现在有 dict / list / 复合三种合法写法。
+        expects=copy.deepcopy(asset.expects),
         origin={
             "derived_from": f"{asset.id}@v{asset.version}",
             "commit": commit,

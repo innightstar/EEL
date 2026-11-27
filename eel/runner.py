@@ -157,6 +157,13 @@ class Runner:
         deviation = False
         seq = 0
         task_class = str(task.get("task_class", "unknown"))
+        # 完成判据由任务自己声明（默认保持玩具域的 tests == pass）。
+        # 写死在核心里会让别的域被判 "route finished but task not done"。
+        _done_expr = task.get("done")
+
+        def _done(s: dict[str, Any]) -> bool:
+            return task_done(s, _done_expr)
+
 
         # ---- 第 1 级：进路判定 ----
         matched = self.assets.candidate_routes(
@@ -323,7 +330,7 @@ class Runner:
                         )
                     )
                     seq += 1
-                elif not task_done(state):
+                elif not _done(state):
                     deviation = True
                     tracer.emit(
                         TraceRecord(
@@ -350,8 +357,8 @@ class Runner:
 
         # ---- 第 2 级：自由探索 ----
         explore_steps = 0
-        if not task_done(state):
-            while steps < max_steps and not task_done(state):
+        if not _done(state):
+            while steps < max_steps and not _done(state):
                 tool = self.agent.next_tool(state, rng)
                 state_before = value_tokens(state)
                 # 探索不知道自己要读什么，保守按全量状态计入——否则会得出
@@ -392,6 +399,7 @@ class Runner:
         evaluated = evaluate(
             task, state, steps, human_score=human_score,
             evaluator_version=self.evaluator_version,
+            done_expr=_done_expr,
         )
         return RunResult(
             task_id=task_id,
