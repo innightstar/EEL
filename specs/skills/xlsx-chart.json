@@ -1,0 +1,47 @@
+{
+  "id": "xlsx-chart",
+  "teacher": "@u_8ee34d77/smart-charts",
+  "source": "https://api.skillhub.cn/u_8ee34d77/smart-charts",
+  "evidence": "docs",
+  "declared": "图表可视化：把表格数据转成图表，支持按维度聚合后出图，并在同一工作簿里保留明细。",
+  "task_class": "xlsx-report",
+  "done": "chart_ready is_true",
+  "steps": [
+    {
+      "id": "csv_load",
+      "tool": "csv_load",
+      "from_declaration": "数据读取",
+      "claim": "没有源数据就没有图表可画",
+      "reads": ["workdir"],
+      "writes": ["raw"],
+      "expects": ["raw exists"]
+    },
+    {
+      "id": "pivot",
+      "tool": "pivot",
+      "from_declaration": "按维度聚合",
+      "claim": "图表画的是聚合值，不是原始行",
+      "reads": ["raw"],
+      "writes": ["rows", "summary"],
+      "expects": ["summary exists"]
+    },
+    {
+      "id": "chart_write",
+      "tool": "chart_write",
+      "from_declaration": "图表可视化",
+      "claim": "图表必须落进工作簿，不能只在内存里",
+      "reads": ["workdir", "rows", "summary"],
+      "writes": ["report"],
+      "expects": ["report exists"]
+    },
+    {
+      "id": "chart_verify",
+      "tool": "chart_verify",
+      "from_declaration": "文件分析",
+      "claim": "图表的锚点在图里，必须重新打开确认图对象存在",
+      "reads": ["report"],
+      "writes": ["chart_ready"],
+      "expects": ["chart_ready is_true"]
+    }
+  ]
+}

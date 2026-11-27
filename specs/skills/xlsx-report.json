@@ -1,0 +1,56 @@
+{
+  "id": "xlsx-report",
+  "teacher": "@u_8ee34d77/xlsx-data-wizard-cn",
+  "source": "https://api.skillhub.cn/u_8ee34d77/xlsx-data-wizard-cn",
+  "evidence": "docs",
+  "declared": "Excel数据处理向导，提供数据报表，模板填充，批量处理与图表可视化功能。支持条件格式，数据透视表，格式美化与文件分析。",
+  "task_class": "xlsx-report",
+  "done": "verified is_true",
+  "steps": [
+    {
+      "id": "csv_load",
+      "tool": "csv_load",
+      "from_declaration": "数据读取",
+      "claim": "报表的第一步必须把源数据读进来，否则后续只有空状态",
+      "reads": ["workdir"],
+      "writes": ["raw"],
+      "expects": ["raw exists"]
+    },
+    {
+      "id": "data_validate",
+      "tool": "data_validate",
+      "from_declaration": "数据校验",
+      "claim": "脏数据必须在汇总前清理，否则错值会一路进报表",
+      "reads": ["raw"],
+      "writes": ["rows", "valid"],
+      "expects": ["valid is_true"]
+    },
+    {
+      "id": "pivot",
+      "tool": "pivot",
+      "from_declaration": "数据透视表",
+      "claim": "汇总表按区域聚合，必须先算出聚合值再写文件",
+      "reads": ["rows"],
+      "writes": ["summary"],
+      "expects": ["summary exists"]
+    },
+    {
+      "id": "xlsx_write",
+      "tool": "xlsx_write",
+      "from_declaration": "报表生成",
+      "claim": "报表是最终交付物，两个 sheet 缺一不可",
+      "reads": ["workdir", "rows", "summary"],
+      "writes": ["report"],
+      "expects": ["report exists"]
+    },
+    {
+      "id": "xlsx_verify",
+      "tool": "xlsx_verify",
+      "from_declaration": "文件分析",
+      "claim": "写文件成功不等于文件可用，必须重新打开读一次",
+      "reads": ["report"],
+      "writes": ["verified"],
+      "expects": ["verified is_true"]
+    }
+  ]
+}

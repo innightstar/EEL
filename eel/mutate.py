@@ -268,8 +268,15 @@ def propose(
         # 合并：相邻两步且 B 依赖 A 的输出时，合成一个决策点。
         # **先抽象再合并**：plan_merge 会先把两个子流的说法蒸馏成泛化知识，
         # 抽象不出来就拒绝合并（返回 None）。
+        #
+        # **最后一步不许合并掉**：它承担路线的验收（route.expects 通常就来自它）。
+        # 合掉它之后，路线只剩一步，与"整体调用"没有区别——10 轮实验里这条曲线
+        # 会一路压到 1 步，把分解买到的可定位性全部还回去。
+        acceptance_step = route.children[-1] if route.children else None
         for i in range(len(route.children) - 1):
             a_id, b_id = route.children[i], route.children[i + 1]
+            if acceptance_step in (a_id, b_id):
+                continue
             plan = plan_merge(assets, a_id, b_id)
             if not plan.ok or plan.merged is None:
                 continue
