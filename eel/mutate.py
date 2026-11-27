@@ -26,14 +26,55 @@ from typing import Any, Callable, Iterable
 
 from .admission import replace_asset
 from .ablation import summarize
-from .model import Asset, AssetKind, AssetSet
+from .model import Action, Asset, AssetKind, AssetSet, Precondition, Rationale
 from .optimize import DROP_FLOW, analyze
 from .phase import MutationAttempt
 from .runner import RunResult
+from .tools import COMPOSE_TOOL
 from .trace import TraceRecord
 
 DROP = "drop_flow"
 REORDER = "reorder"
+MERGE = "merge_flows"
+
+
+def merge_pair(assets: AssetSet, a_id: str, b_id: str) -> Asset | None:
+    """把相邻两步 A→B 合成一条流。
+
+    合并省的不是工具调用，是**它们之间那次决策**——以及那次决策要背的上下文。
+    所以合流的指令里同时含两个动作，而中间产出的句柄不再越过决策边界。
+
+    只在 B 依赖 A 的输出时才值得合：不依赖的话，两步本来就是独立的，
+    合在一起只是让路线失去分支能力。
+    """
+    a = assets.assets.get(a_id)
+    b = assets.assets.get(b_id)
+    if a is None or b is None or a.kind is not AssetKind.FLOW or b.kind is not AssetKind.FLOW:
+        return None
+    if not (set(b.reads) & set(a.writes)):
+        return None  # 没有数据依赖，合并没意义
+
+    reads = list(a.reads) + [h for h in b.reads if h not in a.writes and h not in a.reads]
+    writes = list(a.writes) + [h for h in b.writes if h not in a.writes]
+    expects: dict[str, Any] = {}
+    for src in (a.expects, b.expects):
+        if isinstance(src, dict):
+            expects.update(src)
+    return Asset(
+        id=f"flow.merged-{a_id.split('.')[-1]}-{b_id.split('.')[-1]}",
+        kind=AssetKind.FLOW,
+        why=Rationale(
+            claim=f"合并 {a_id} 与 {b_id} 省掉一次决策点，且中间结果不再越过边界",
+            evidence=[f"data_dependency:{','.join(sorted(set(b.reads) & set(a.writes)))}"],
+        ),
+        action=Action(COMPOSE_TOOL, {"of": [
+            {"tool": a.action.tool, "args": dict(a.action.args)},
+            {"tool": b.action.tool, "args": dict(b.action.args)},
+        ]}),
+        reads=reads, writes=writes, expects=expects,
+        entry=Precondition(all_of=list(a.entry.all_of), any_of=list(a.entry.any_of)),
+        origin="merged", notes=f"由 {a_id} + {b_id} 合并而来（候选，未经准入）",
+    )
 
 
 @dataclass
@@ -49,6 +90,8 @@ class Candidate:
     # 只说明这条路线没有冗余。有结构证据支持的删除（零效应流）才是意图保持 Q 的。
     # 不作这个区分，一串盲删会全部被判成"能力瓶颈"，从而得出"该换模型"的错误结论。
     preserves_q: bool = True
+    # 合并类变异需要往资产表里新增流，不是只改路线
+    extra_assets: list[Asset] = field(default_factory=list)
 
     def describe(self) -> str:
         return f"[{self.kind}] {self.route_id}: {self.rationale}"
@@ -140,6 +183,25 @@ def propose(
             if cand.describe() not in seen:
                 seen.add(cand.describe())
                 out.append(cand)
+        # 合并：相邻两步且 B 依赖 A 的输出时，合成一个决策点
+        for i in range(len(route.children) - 1):
+            a_id, b_id = route.children[i], route.children[i + 1]
+            merged = merge_pair(assets, a_id, b_id)
+            if merged is None:
+                continue
+            new_children = list(route.children)
+            new_children[i:i + 2] = [merged.id]
+            cand = Candidate(
+                kind=MERGE, route_id=route_id,
+                asset=_copy_route(route, new_children),
+                rationale=f"合并 {a_id} + {b_id}（有数据依赖，可省一次决策）",
+                evidence={"merged": merged.id, "saves_steps": 1},
+                preserves_q=True,          # 两个动作都还在，Q 应当仍成立
+                extra_assets=[merged],
+            )
+            if cand.describe() not in seen:
+                seen.add(cand.describe())
+                out.append(cand)
         # 相邻交换：只在没有数据依赖时允许
         for i in range(len(route.children) - 1):
             a, b = route.children[i], route.children[i + 1]
@@ -169,7 +231,10 @@ def propose(
 
 def apply(assets: AssetSet, candidate: Candidate) -> AssetSet:
     """返回带候选的新 AssetSet；原对象不动。"""
-    return replace_asset(assets, candidate.asset)
+    mutated = replace_asset(assets, candidate.asset)
+    for extra in candidate.extra_assets:
+        mutated.assets[extra.id] = extra
+    return mutated
 
 
 RunFn = Callable[[AssetSet, dict[str, Any], int], RunResult]

@@ -22,6 +22,9 @@ class StepOutcome:
 
 ToolFn = Callable[[dict[str, Any], dict[str, Any]], StepOutcome]
 
+# 组合动作的保留工具名：把多个动作放进同一个决策点。
+COMPOSE_TOOL = "compose"
+
 
 def digest(payload: Any) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
@@ -39,6 +42,21 @@ class Toolbox:
         return name in self._tools
 
     def call(self, action: Action, state: dict[str, Any]) -> StepOutcome:
+        # 组合动作：把多个动作放进**同一个决策点**执行。
+        # 这是"合并两条流"的落地形式——省掉的不是工具调用，而是它们之间的那次决策
+        # 以及该决策要背的上下文。
+        if action.tool == COMPOSE_TOOL:
+            parts = action.args.get("of") or []
+            if not parts:
+                return StepOutcome(False, "compose 缺少子动作")
+            notes: list[str] = []
+            for part in parts:
+                sub = Action(tool=part.get("tool", ""), args=part.get("args") or {})
+                outcome = self.call(sub, state)
+                notes.append(outcome.note)
+                if not outcome.ok:
+                    return StepOutcome(False, f"compose 子动作失败({sub.tool}): {outcome.note}")
+            return StepOutcome(True, "compose: " + " | ".join(n for n in notes if n))
         fn = self._tools.get(action.tool)
         if fn is None:
             return StepOutcome(ok=False, note=f"unknown tool {action.tool!r}")

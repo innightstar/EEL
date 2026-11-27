@@ -21,6 +21,7 @@ M0（骨架）与 M1（可复现性）的**承重部分**。这三件最无聊�
 | `eel/trace.py` | 完备 trace schema | 缺候选集 → 不可识别；缺 `entry_basis` → 误进不可观测；缺 `effect_handles` → 闭包算错；缺 `postcondition_ok` → 假成功不可见 |
 | `eel/closure.py` | 调用闭包 vs **效应闭包** | 消融要按效应闭包；按调用闭包会静默读旧状态，差分是错的且不报错 |
 | `eel/verify.py` | **后置条件校验** | 工具报 ok ≠ 效应发生。没有 Q，这种失败和成功在 trace 里无法区分 |
+| `eel/mutate.py` | **变异器** | drop / reorder / merge 三种；只产候选，配对评估，从不自动上线 |
 | `eel/phase.py` | **优化循环** | explore → converge → bottleneck 状态机；按"Q 失败率"区分能力瓶颈与搜索瓶颈 |
 | `eel/optimize.py` | **主动优化** | 从 trace 定位浪费（未满足入口 / 零效应 / 面积大户），产出定点提案；只提不改 |
 | `eel/paths.py` | **路径记忆** | trace → 路径候选；按 Wilson 下界排序、证据不足不选、并列取最省 |

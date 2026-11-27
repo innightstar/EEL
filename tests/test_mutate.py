@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT))
 from eel.model import AssetSet  # noqa: E402
 from eel.mutate import (  # noqa: E402
     DROP,
+    MERGE,
     REORDER,
     apply,
     evaluate,
@@ -133,6 +134,77 @@ class TestEvaluate(unittest.TestCase):
         cand = self._candidate_dropping("flow.tests")
         ev = evaluate(self.assets, cand, [ok_task], _run, repeats=1)
         self.assertGreaterEqual(ev.attempt.gain_area, 0.0)
+
+
+class TestMerge(unittest.TestCase):
+    def setUp(self):
+        self.assets = AssetSet.load(NODES)
+
+    def test_merge_requires_data_dependency(self):
+        from eel.mutate import merge_pair
+
+        # install→rebuild 有依赖
+        self.assertIsNotNone(merge_pair(self.assets, "flow.install", "flow.rebuild"))
+        # tests→install 没有依赖，不该合
+        self.assertIsNone(merge_pair(self.assets, "flow.tests", "flow.install"))
+
+    def test_merged_asset_shape(self):
+        from eel.mutate import merge_pair
+
+        merged = merge_pair(self.assets, "flow.install", "flow.rebuild")
+        assert merged is not None
+        self.assertEqual(merged.action.tool, "compose")
+        self.assertEqual(len(merged.action.args["of"]), 2)
+        self.assertIn("build", merged.writes)
+        self.assertIn("cause", merged.reads)
+        # install 产出的 build 被 rebuild 内部消费，不该再跨决策边界
+        self.assertNotIn("build", merged.reads, "中间句柄不该再跨决策边界")
+
+    def test_compose_tool_runs_both_actions(self):
+        from eel.model import Action
+        from eel.tools import demo_toolbox
+
+        box = demo_toolbox()
+        state = {"repo": "demo", "build": "broken", "cause": "missing_dep"}
+        out = box.call(Action("compose", {"of": [
+            {"tool": "install", "args": {}},
+            {"tool": "rebuild", "args": {}},
+        ]}), state)
+        self.assertTrue(out.ok)
+        self.assertEqual(state["build"], "ok")
+
+    def test_compose_reports_the_failing_sub_action(self):
+        from eel.model import Action
+        from eel.tools import demo_toolbox
+
+        box = demo_toolbox()
+        out = box.call(Action("compose", {"of": [{"tool": "nope", "args": {}}]}), {})
+        self.assertFalse(out.ok)
+        self.assertIn("nope", out.note)
+
+    def test_propose_yields_merge_candidates(self):
+        cands = propose(self.assets, [], include_exploratory=True)
+        merges = [c for c in cands if c.kind == MERGE]
+        self.assertTrue(merges)
+        for c in merges:
+            self.assertEqual(len(c.extra_assets), 1)
+            self.assertTrue(c.preserves_q)
+
+    def test_apply_adds_merged_asset(self):
+        cand = [c for c in propose(self.assets, [], include_exploratory=True)
+                if c.kind == MERGE][0]
+        mutated = apply(self.assets, cand)
+        for extra in cand.extra_assets:
+            self.assertIn(extra.id, mutated.assets)
+            self.assertNotIn(extra.id, self.assets.assets, "原对象不该被改动")
+
+    def test_merge_keeps_q_and_saves_area(self):
+        cand = [c for c in propose(self.assets, [], include_exploratory=True)
+                if c.kind == MERGE and c.route_id == ROUTE][0]
+        ev = evaluate(self.assets, cand, [TASK], _run, repeats=1)
+        self.assertTrue(ev.applicable)
+        self.assertFalse(ev.attempt.postcondition_failed, "两个动作都还在，Q 应成立")
+        self.assertGreater(ev.attempt.gain_area, 0.0)
 
 
 class TestApply(unittest.TestCase):
