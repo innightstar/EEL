@@ -26,7 +26,16 @@ from typing import Any, Callable, Iterable
 
 from .admission import replace_asset
 from .ablation import summarize
-from .model import Action, Asset, AssetKind, AssetSet, Precondition, Rationale
+from .distill import distill_one
+from .model import (
+    Action,
+    Asset,
+    AssetKind,
+    AssetSet,
+    Durability,
+    Precondition,
+    Rationale,
+)
 from .optimize import DROP_FLOW, analyze
 from .phase import MutationAttempt
 from .runner import RunResult
@@ -38,21 +47,81 @@ REORDER = "reorder"
 MERGE = "merge_flows"
 
 
-def merge_pair(assets: AssetSet, a_id: str, b_id: str) -> Asset | None:
-    """把相邻两步 A→B 合成一条流。
+@dataclass
+class MergePlan:
+    """合并方案。**先抽象，再合并**——抽象失败就不许合并。
+
+    为什么必须这样：合并省下的面积，本质是省掉了「两次动作之间那次判断」的过程
+    信息。单次任务里用不上，泛用时却必须回来。所以合并的前提是**先把这个说法
+    落进泛用知识层**；否则合并就是删知识，只是账面好看。
+    """
+
+    a_id: str
+    b_id: str
+    merged: Asset | None = None
+    knowledge: list[Asset] = field(default_factory=list)
+    refusal: str = ""
+    inherited_invalid_when: list[str] = field(default_factory=list)
+    moved_claims: list[str] = field(default_factory=list)
+    durability: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.merged is not None
+
+    def describe(self) -> str:
+        if not self.ok:
+            return f"拒绝合并 {self.a_id}+{self.b_id}：{self.refusal}"
+        return (f"合并 {self.a_id}+{self.b_id} → {self.merged.id}；"
+                f"说法先落到 {len(self.knowledge)} 条泛用知识；"
+                f"继承 invalid_when {len(self.inherited_invalid_when)} 条")
+
+
+def plan_merge(
+    assets: AssetSet,
+    a_id: str,
+    b_id: str,
+    validated_on: Iterable[str] = (),
+) -> MergePlan:
+    """产出一份合并方案：先为子流生成泛化知识，再合成主流元素。
 
     合并省的不是工具调用，是**它们之间那次决策**——以及那次决策要背的上下文。
-    所以合流的指令里同时含两个动作，而中间产出的句柄不再越过决策边界。
+    所以合流的指令里同时含两个动作，中间产出的句柄不再越过决策边界。
 
-    只在 B 依赖 A 的输出时才值得合：不依赖的话，两步本来就是独立的，
-    合在一起只是让路线失去分支能力。
+    只在 B 依赖 A 的输出时才值得合：不依赖的话两步本来就独立，合在一起只是让
+    路线失去分支能力。
     """
     a = assets.assets.get(a_id)
     b = assets.assets.get(b_id)
-    if a is None or b is None or a.kind is not AssetKind.FLOW or b.kind is not AssetKind.FLOW:
-        return None
+    plan = MergePlan(a_id=a_id, b_id=b_id)
+
+    if a is None or b is None:
+        plan.refusal = "子流不存在"
+        return plan
+    if a.kind is not AssetKind.FLOW or b.kind is not AssetKind.FLOW:
+        plan.refusal = "只能合并两条流"
+        return plan
     if not (set(b.reads) & set(a.writes)):
-        return None  # 没有数据依赖，合并没意义
+        plan.refusal = "B 不依赖 A 的输出，合并会丢掉分支能力"
+        return plan
+    # —— 抽象前置：没有可证伪的说法，就抽不出泛化知识，合并等于删知识 ——
+    missing = [x.id for x in (a, b) if not (x.why and x.why.claim.strip())]
+    if missing:
+        plan.refusal = f"子流缺少 why.claim（{missing}），抽象不出说法，不允许合并"
+        return plan
+
+    readings = list(validated_on)
+    knowledge: list[Asset] = [distill_one(src, readings).knowledge for src in (a, b)]
+    plan.knowledge = knowledge
+    plan.moved_claims = [a.why.claim, b.why.claim]
+
+    # 边界与耐久必须并过来：合并后的流同时承担两个前提，任一条失效都得让它失效
+    inherited = list(dict.fromkeys(list(a.invalid_when) + list(b.invalid_when)))
+    plan.inherited_invalid_when = inherited
+    weaker = (Durability.MODEL_PATCH
+              if Durability.MODEL_PATCH in (a.durability, b.durability)
+              else Durability.INVARIANT)
+    plan.durability = weaker.value
 
     reads = list(a.reads) + [h for h in b.reads if h not in a.writes and h not in a.reads]
     writes = list(a.writes) + [h for h in b.writes if h not in a.writes]
@@ -60,12 +129,15 @@ def merge_pair(assets: AssetSet, a_id: str, b_id: str) -> Asset | None:
     for src in (a.expects, b.expects):
         if isinstance(src, dict):
             expects.update(src)
-    return Asset(
+
+    plan.merged = Asset(
         id=f"flow.merged-{a_id.split('.')[-1]}-{b_id.split('.')[-1]}",
         kind=AssetKind.FLOW,
         why=Rationale(
-            claim=f"合并 {a_id} 与 {b_id} 省掉一次决策点，且中间结果不再越过边界",
-            evidence=[f"data_dependency:{','.join(sorted(set(b.reads) & set(a.writes)))}"],
+            claim=(f"当 {a_id} 与 {b_id} 必然相邻且后者消费前者的输出时，"
+                   f"并成一个决策点不损失信息（说法已落在泛用知识层）"),
+            evidence=[f"data_dependency:{','.join(sorted(set(b.reads) & set(a.writes)))}"]
+                     + [f"derived_from:{k.id}" for k in knowledge],
         ),
         action=Action(COMPOSE_TOOL, {"of": [
             {"tool": a.action.tool, "args": dict(a.action.args)},
@@ -73,8 +145,18 @@ def merge_pair(assets: AssetSet, a_id: str, b_id: str) -> Asset | None:
         ]}),
         reads=reads, writes=writes, expects=expects,
         entry=Precondition(all_of=list(a.entry.all_of), any_of=list(a.entry.any_of)),
-        origin="merged", notes=f"由 {a_id} + {b_id} 合并而来（候选，未经准入）",
+        invalid_when=inherited,
+        durability=weaker,
+        origin="merged",
+        notes=(f"由 {a_id} + {b_id} 合并而来（候选，未经准入）。"
+               f"子流说法见 {[k.id for k in knowledge]}"),
     )
+    return plan
+
+
+def merge_pair(assets: AssetSet, a_id: str, b_id: str) -> Asset | None:
+    """只要合并结果；抽象失败（缺 why / 无依赖）时返回 None。"""
+    return plan_merge(assets, a_id, b_id).merged
 
 
 @dataclass
@@ -183,21 +265,29 @@ def propose(
             if cand.describe() not in seen:
                 seen.add(cand.describe())
                 out.append(cand)
-        # 合并：相邻两步且 B 依赖 A 的输出时，合成一个决策点
+        # 合并：相邻两步且 B 依赖 A 的输出时，合成一个决策点。
+        # **先抽象再合并**：plan_merge 会先把两个子流的说法蒸馏成泛化知识，
+        # 抽象不出来就拒绝合并（返回 None）。
         for i in range(len(route.children) - 1):
             a_id, b_id = route.children[i], route.children[i + 1]
-            merged = merge_pair(assets, a_id, b_id)
-            if merged is None:
+            plan = plan_merge(assets, a_id, b_id)
+            if not plan.ok or plan.merged is None:
                 continue
+            merged = plan.merged
             new_children = list(route.children)
             new_children[i:i + 2] = [merged.id]
             cand = Candidate(
                 kind=MERGE, route_id=route_id,
                 asset=_copy_route(route, new_children),
-                rationale=f"合并 {a_id} + {b_id}（有数据依赖，可省一次决策）",
-                evidence={"merged": merged.id, "saves_steps": 1},
+                rationale=(f"合并 {a_id} + {b_id}（有数据依赖，可省一次决策；"
+                           f"说法已落到 {len(plan.knowledge)} 条泛化知识）"),
+                evidence={"merged": merged.id, "saves_steps": 1,
+                          "knowledge": [k.id for k in plan.knowledge],
+                          "inherited_invalid_when": plan.inherited_invalid_when},
                 preserves_q=True,          # 两个动作都还在，Q 应当仍成立
-                extra_assets=[merged],
+                # 泛化知识必须随候选一起进资产表：面积省在常驻上下文上，
+                # 信息挪到按需检索的泛用层——不带着走就是删知识。
+                extra_assets=[merged, *plan.knowledge],
             )
             if cand.describe() not in seen:
                 seen.add(cand.describe())

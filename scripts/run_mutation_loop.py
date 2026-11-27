@@ -57,8 +57,23 @@ def main() -> None:
     evaluations = evaluate_all(assets, candidates, TASKS, run, repeats=2)
     for e in evaluations:
         flag = "Q 不自足" if e.attempt.postcondition_failed else "自足"
-        print(f"  {e.candidate.kind:10s} {e.candidate.rationale[:44]:46s} "
-              f"{flag:8s} Δ面积 {e.attempt.gain_area:+7.1f}")
+        knowledge = e.candidate.evidence.get("knowledge") or []
+        moved = f"  +知识{len(knowledge)}条" if knowledge else ""
+        print(f"  {e.candidate.kind:10s} {e.candidate.rationale[:40]:42s} "
+              f"{flag:8s} Δ面积 {e.attempt.gain_area:+7.1f}{moved}")
+
+    hr("4. 合并的账：面积省下来了，信息搬到哪了")
+    for e in evaluations:
+        if e.candidate.kind != "merge_flows":
+            continue
+        ev = e.candidate.evidence
+        print(f"  {e.candidate.rationale[:52]}")
+        print(f"    Δ面积 {e.attempt.gain_area:+.1f}（省的是常驻上下文）")
+        print(f"    说法搬到泛化知识：{ev.get('knowledge')}")
+        print(f"    继承 invalid_when：{ev.get('inherited_invalid_when') or '（子流原本没有）'}")
+    print()
+    print("  注意：这些知识**目前没有任何检索入口**——信息保住了，通路还没通。")
+    print("  所以「省面积」这件事在账面上成立，在泛用性上取决于检索是否接上。")
 
     hr("4. 阶段判定：状态机吞下这些 attempt")
     attempts = [e.attempt for e in evaluations]

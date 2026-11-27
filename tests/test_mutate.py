@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from eel.model import AssetSet  # noqa: E402
+from eel.model import Asset, AssetKind, AssetSet, Rationale  # noqa: E402
 from eel.mutate import (  # noqa: E402
     DROP,
     MERGE,
@@ -187,8 +187,41 @@ class TestMerge(unittest.TestCase):
         merges = [c for c in cands if c.kind == MERGE]
         self.assertTrue(merges)
         for c in merges:
-            self.assertEqual(len(c.extra_assets), 1)
+            # 合并候选必须带 1 条主流 + N 条泛化知识
+            self.assertGreaterEqual(len(c.extra_assets), 2)
+            self.assertTrue(any(a.kind == AssetKind.FLOW for a in c.extra_assets))
+            self.assertTrue(any(a.kind == AssetKind.KNOWLEDGE for a in c.extra_assets))
             self.assertTrue(c.preserves_q)
+
+    def test_merge_is_refused_without_a_claim(self):
+        """抽象不出说法就不许合并——否则合并等于删知识。"""
+        from eel.mutate import plan_merge
+
+        assets = AssetSet.load(NODES)
+        bare = assets["flow.rebuild"]
+        stripped = Asset.from_dict(bare.to_dict())
+        stripped.why = Rationale(claim="", evidence=[])
+        patched = assets.__class__(
+            assets={**assets.assets, stripped.id: stripped}, roots=list(assets.roots),
+        )
+        plan = plan_merge(patched, "flow.install", "flow.rebuild")
+        self.assertFalse(plan.ok)
+        self.assertIn("why.claim", plan.refusal)
+
+    def test_merge_carries_knowledge_and_boundaries(self):
+        from eel.mutate import plan_merge
+
+        plan = plan_merge(self.assets, "flow.install", "flow.rebuild",
+                          validated_on=["task-a"])
+        self.assertTrue(plan.ok)
+        self.assertEqual(len(plan.knowledge), 2)
+        self.assertEqual(len(plan.moved_claims), 2)
+        for k in plan.knowledge:
+            self.assertEqual(k.kind, AssetKind.KNOWLEDGE)
+        assert plan.merged is not None
+        # 合并流的说法必须引用那两条知识，否则"信息没丢"只是一句话
+        refs = [e for e in plan.merged.why.evidence if e.startswith("derived_from:")]
+        self.assertEqual(len(refs), 2)
 
     def test_apply_adds_merged_asset(self):
         cand = [c for c in propose(self.assets, [], include_exploratory=True)
