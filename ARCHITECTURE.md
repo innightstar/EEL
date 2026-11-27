@@ -180,6 +180,19 @@ serve：status=done，3 步
 一个仍然存在的偏差：过程维度会把"少做事"当优点——骗子只用 1 步，process 0.90
 反而高于我们 agent 的 0.70。所以**过程维度不能单独用于排序**。
 
+**这个偏差已修**（`evalkit/plugins.py` 的 `GATES`）：`process` 与 `cost` 都以
+`outcome` 为前提，outcome 为 0 时两者清零，原始分留在 `evidence.ungated_score`
+里可复查。同一次运行的结果：
+
+```
+我们的 agent  outcome=1.00  process=0.70  cost=1.00 (unmeasured)
+骗子主体      outcome=0.00  process=0.00  cost=0.00
+              ↑ gated_by=outcome, ungated_score=0.90 / 0.9667
+```
+
+还有一条同源的规则：**缺测不能当满分**。`area=0`（没有面积数据）时 cost 权重置 0
+并标 `unmeasured`，不参与合成——否则"没测量"会伪装成"最省"。
+
 ## 六条不变量
 
 1. **结构边 1:1 映射流元模型**，所以图是投影；变异算子 = 模型的 diff 代数。

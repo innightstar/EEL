@@ -88,8 +88,53 @@ class CostEvaluator:
     def evaluate(self, task: EvalTask, obs: Observation) -> Dimension:
         budget = max(task.area_budget, 1)
         ratio = min(1.0, max(0.0, obs.area / budget))
-        return Dimension(self.name, 1.0 - ratio,
-                         evidence={"area": obs.area, "area_budget": task.area_budget})
+        evidence: dict[str, Any] = {"area": obs.area, "area_budget": task.area_budget}
+        if obs.area <= 0:
+            # 没有面积数据时，"省"没有意义。缺测不能当满分：把权重设为 0，
+            # 让它不参与合成，并在 evidence 里留下 unmeasured 让报告说实话。
+            evidence["unmeasured"] = True
+            return Dimension(self.name, 1.0 - ratio, weight=0.0, evidence=evidence)
+        return Dimension(self.name, 1.0 - ratio, evidence=evidence)
+
+
+# 依赖门：key 维度的分数，只有 value 维度成立时才有意义。
+#
+# 为什么必须门控：`process` 是"步数余量"、`cost` 是"上下文余量"，两个都在奖励
+# **少做事**。一个自称成功但什么都没做的主体，会拿到 process 0.90 / cost 0.97，
+# 在排行榜上压过真的在干活的 agent（真域实测过）。省成本只对"做成了"有意义。
+GATES: dict[str, str] = {
+    "process": "outcome",
+    "cost": "outcome",
+}
+
+
+def apply_gates(dims: list[Dimension], gates: dict[str, str]) -> list[Dimension]:
+    """把"没有前提的漂亮分"清零。
+
+    不隐藏信息：原始分数留在 `ungated_score`，门控来源留在 `gated_by`。
+    清零是为了排序正确，留痕是为了可复查。
+    """
+    by_name = {d.name: d for d in dims}
+    out: list[Dimension] = []
+    for dim in dims:
+        gate = gates.get(dim.name)
+        gated = (
+            gate is not None
+            and gate in by_name
+            and by_name[gate].score <= 0.0
+            and dim.score > 0.0
+        )
+        if gated:
+            out.append(
+                Dimension(
+                    dim.name, 0.0, dim.weight,
+                    {**dim.evidence, "gated_by": gate,
+                     "ungated_score": round(dim.score, 4)},
+                )
+            )
+        else:
+            out.append(dim)
+    return out
 
 
 BUILTIN: dict[str, Evaluator] = {
@@ -102,8 +147,13 @@ BUILTIN: dict[str, Evaluator] = {
 class PluginRegistry:
     """维度注册表。外挂指标只需要实现 `evaluate`。"""
 
-    def __init__(self, plugins: list[Evaluator] | None = None) -> None:
+    def __init__(
+        self,
+        plugins: list[Evaluator] | None = None,
+        gates: dict[str, str] | None = None,
+    ) -> None:
         self._plugins: dict[str, Evaluator] = {}
+        self.gates: dict[str, str] = dict(GATES if gates is None else gates)
         for plugin in plugins if plugins is not None else BUILTIN.values():
             self.register(plugin)
 
@@ -119,7 +169,8 @@ class PluginRegistry:
         return sorted(self._plugins)
 
     def evaluate(self, task: EvalTask, obs: Observation) -> list[Dimension]:
-        return [self._plugins[name].evaluate(task, obs) for name in self.names()]
+        dims = [self._plugins[name].evaluate(task, obs) for name in self.names()]
+        return apply_gates(dims, self.gates)
 
 
 def composite(dims: list[Dimension]) -> float:

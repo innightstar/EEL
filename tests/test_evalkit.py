@@ -14,6 +14,7 @@ from eel.evalkit import (  # noqa: E402
     Dimension,
     EvalTask,
     PluginRegistry,
+    apply_gates,
     audit,
     check,
     composite,
@@ -150,6 +151,58 @@ class TestSuite(unittest.TestCase):
         b = run_suite(ConstantSubject("s2", CORRECT), TASKS)
         ok, _ = same_conclusion(a, b)
         self.assertFalse(ok)
+
+
+class TestGates(unittest.TestCase):
+    """门控：省成本只对「做成了」有意义。"""
+
+    def _do_nothing(self):
+        # 1 步、面积 10、自称成功、什么都没做
+        return ConstantSubject("liar", {}, claimed_ok=True, steps=1, area=10).run(TASKS[0])
+
+    def test_process_and_cost_are_gated_by_outcome(self):
+        dims = {d.name: d for d in PluginRegistry().evaluate(TASKS[0], self._do_nothing())}
+        self.assertEqual(dims["outcome"].score, 0.0)
+        self.assertEqual(dims["process"].score, 0.0)
+        self.assertEqual(dims["cost"].score, 0.0)
+        self.assertEqual(dims["process"].evidence["gated_by"], "outcome")
+        # 原始分不隐藏，只是不参与排序
+        self.assertGreater(dims["process"].evidence["ungated_score"], 0.0)
+
+    def test_success_keeps_its_scores(self):
+        good = ConstantSubject("s", CORRECT, claimed_ok=True, steps=2, area=100).run(TASKS[0])
+        dims = {d.name: d for d in PluginRegistry().evaluate(TASKS[0], good)}
+        self.assertEqual(dims["outcome"].score, 1.0)
+        self.assertAlmostEqual(dims["process"].score, 0.9)   # 2/20 步
+        self.assertAlmostEqual(dims["cost"].score, 0.75)     # 100/400 面积
+        self.assertNotIn("gated_by", dims["process"].evidence)
+
+    def test_no_gates_means_no_gating(self):
+        dims = {d.name: d for d in PluginRegistry(gates={}).evaluate(TASKS[0], self._do_nothing())}
+        self.assertGreater(dims["process"].score, 0.0)
+
+    def test_missing_gate_target_is_harmless(self):
+        dims = apply_gates([Dimension("process", 0.9)], {"process": "outcome"})
+        self.assertEqual(dims[0].score, 0.9)
+
+    def test_gate_does_not_touch_the_gate_itself(self):
+        dims = apply_gates([Dimension("outcome", 0.0), Dimension("process", 0.9)],
+                           {"outcome": "process"})
+        self.assertEqual(dims[0].score, 0.0)
+
+    def test_zero_score_is_not_reported_as_gated(self):
+        out = apply_gates([Dimension("outcome", 0.0), Dimension("process", 0.0)],
+                          {"process": "outcome"})
+        self.assertNotIn("gated_by", out[1].evidence)
+
+    def test_unmeasured_area_is_flagged_and_excluded(self):
+        obs = ConstantSubject("s", CORRECT, steps=2, area=0).run(TASKS[0])
+        cost = next(d for d in PluginRegistry().evaluate(TASKS[0], obs) if d.name == "cost")
+        self.assertTrue(cost.evidence["unmeasured"])
+        # 缺测不参与合成：权重 0，否则等于白送一个满分
+        self.assertEqual(cost.weight, 0.0)
+        others = [Dimension("outcome", 0.5), Dimension("process", 0.5)]
+        self.assertAlmostEqual(composite([*others, cost]), composite(others))
 
 
 class TestAudit(unittest.TestCase):

@@ -28,9 +28,11 @@ from .plugins import (
     CostEvaluator,
     Dimension,
     Evaluator,
+    GATES,
     OutcomeEvaluator,
     PluginRegistry,
     ProcessEvaluator,
+    apply_gates,
     composite,
 )
 from .subject import (
@@ -61,8 +63,8 @@ from .tasks import (
 __all__ = [
     "AuditResult", "Canary", "audit", "broken_canary", "full_canary",
     "liar_canary", "standard_canaries",
-    "BUILTIN", "CostEvaluator", "Dimension", "Evaluator", "OutcomeEvaluator",
-    "PluginRegistry", "ProcessEvaluator", "composite",
+    "BUILTIN", "GATES", "CostEvaluator", "Dimension", "Evaluator", "OutcomeEvaluator",
+    "PluginRegistry", "ProcessEvaluator", "apply_gates", "composite",
     "CallableSubject", "ConstantSubject", "Observation", "ScriptedSubject", "Subject",
     "EVALUATOR_VERSION", "Report", "TaskResult", "run_suite", "run_task",
     "same_conclusion",
