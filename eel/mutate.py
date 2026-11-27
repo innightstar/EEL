@@ -328,6 +328,7 @@ def apply(assets: AssetSet, candidate: Candidate) -> AssetSet:
 
 
 RunFn = Callable[[AssetSet, dict[str, Any], int], RunResult]
+PrepareFn = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 def evaluate(
@@ -336,17 +337,27 @@ def evaluate(
     tasks: Iterable[dict[str, Any]],
     run: RunFn,
     repeats: int = 1,
+    prepare: PrepareFn | None = None,
 ) -> Evaluation:
-    """配对比较：同一批任务、同一批 seed，只换资产。"""
+    """配对比较：同一批任务、同一批 seed，只换资产。
+
+    `prepare` 是**环境重置钩子**，对真域不是可选项：第一次 run 会把仓库修好，
+    第二次 run 就在"已经修好的世界"里再修一次，两边都会失败，于是 Δ 恒等于 0。
+    这个问题在 `noise_floor` 里修过一次，这里又出现了一次——说明重置不该是
+    "记得传的选项"，而该是实验框架的强制步骤（见 §不变量）。
+    """
     task_list = list(tasks)
     base_results: list[RunResult] = []
     cand_results: list[RunResult] = []
     mutated = apply(assets, candidate)
 
+    def fresh(task: dict[str, Any]) -> dict[str, Any]:
+        return prepare(task) if prepare is not None else task
+
     for task in task_list:
         for i in range(max(1, repeats)):
-            base_results.append(run(assets, task, i))
-            cand_results.append(run(mutated, task, i))
+            base_results.append(run(assets, fresh(task), i))
+            cand_results.append(run(mutated, fresh(task), i))
 
     base = summarize(base_results)
     cand = summarize(cand_results)
@@ -392,7 +403,8 @@ def evaluate_all(
     repeats: int = 1,
     *,
     only_applicable: bool = True,
+    prepare: PrepareFn | None = None,
 ) -> list[Evaluation]:
     """逐个评估。默认丢掉"没触发"的候选——它们没有证据，不该进瓶颈统计。"""
-    out = [evaluate(assets, c, tasks, run, repeats) for c in candidates]
+    out = [evaluate(assets, c, tasks, run, repeats, prepare) for c in candidates]
     return [e for e in out if e.applicable] if only_applicable else out

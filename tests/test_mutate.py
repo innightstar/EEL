@@ -1,5 +1,6 @@
 import sys
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -238,6 +239,76 @@ class TestMerge(unittest.TestCase):
         self.assertTrue(ev.applicable)
         self.assertFalse(ev.attempt.postcondition_failed, "两个动作都还在，Q 应成立")
         self.assertGreater(ev.attempt.gain_area, 0.0)
+
+
+class TestEnvironmentReset(unittest.TestCase):
+    """配对评估必须每次 run 前重置环境。
+
+    这个 bug 在 `noise_floor` 修过一次，又在 `mutate.evaluate` 里冒出来一次：
+    第一次 run 把仓库修好了，第二次 run 在「已修好的世界」里再修，两边都失败，
+    于是 Δ 恒等于 0——所有变异看起来都「无收益」。
+    """
+
+    def test_prepare_is_called_before_every_run(self):
+        calls: list[str] = []
+
+        def prepare(task):
+            calls.append("prepare")
+            return {**task, "fresh": len(calls)}
+
+        def run(assets, task, seed):
+            from eel.runner import RunResult
+
+            return RunResult(task_id="t", success=True, steps=1, confidence=1.0,
+                             deviation=False, area=100, used_assets=["route.r"])
+
+        assets = AssetSet.load(NODES)
+        cand = [c for c in propose(assets, []) if c.kind == DROP][0]
+        evaluate(assets, cand, [{"id": "t", "state": {}}], run, repeats=2, prepare=prepare)
+        # 2 次重复 × (base + cand) = 4 次
+        self.assertEqual(len(calls), 4)
+
+    def test_without_reset_a_real_domain_delta_collapses(self):
+        """真域上不传 prepare，Δ 会塌成 0（这正是我们踩到的样子）。"""
+        import shutil
+
+        from eel.model import Asset
+        from eel.realm import RealTask, real_assets, real_toolbox
+        from eel.runner import Runner
+
+        root = ROOT / "runs" / "_test" / f"reset-{uuid.uuid4().hex[:6]}"
+        assets = real_assets()
+        dup = Asset.from_dict(assets["flow.real-verify"].to_dict())
+        dup.id = "flow.real-verify-dup"
+        assets.assets[dup.id] = dup
+        route = Asset.from_dict(assets["route.real-fix"].to_dict())
+        route.children = list(route.children) + [dup.id]
+        assets.assets[route.id] = route
+
+        trimmed = Asset.from_dict(route.to_dict())
+        trimmed.children = route.children[:-1]
+        cand = type([c for c in propose(assets, []) if c.kind == DROP][0])(
+            kind=DROP, route_id=route.id, asset=trimmed, rationale="删掉冗余 verify")
+
+        task = RealTask(id="repo-wrong_result", defect="wrong_result", root=root).to_dict()
+
+        def run(a, t, seed):
+            return Runner(a, real_toolbox(), run_dir=root / "trace").run(t, seed=seed)
+
+        try:
+            no_reset = evaluate(assets, cand, [task], run, repeats=1)
+            # 不重置时，候选那一次跑在"已修好的仓库"上：路线必然失败，
+            # 于是它被误判为"破坏 Q"，所有变异都会因此被拒。
+            self.assertTrue(no_reset.attempt.postcondition_failed,
+                            "不重置时，候选会被误判为破坏 Q")
+            with_reset = evaluate(
+                assets, cand, [task], run, repeats=1,
+                prepare=lambda t: RealTask(id="repo-wrong_result",
+                                           defect="wrong_result", root=root).to_dict())
+            self.assertFalse(with_reset.attempt.postcondition_failed)
+            self.assertGreater(with_reset.attempt.gain_area, 0.0, "重置后应看到真实收益")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 class TestApply(unittest.TestCase):
