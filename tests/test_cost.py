@@ -9,6 +9,9 @@ from eel.ablation import NoiseFloor, PairedAblation, Summary, verdict  # noqa: E
 from eel.cost import (  # noqa: E402
     BASE_PER_STEP,
     CHARGE_PER_HANDLE,
+    PREVIEW_CAP,
+    context_of,
+    context_tokens,
     instruction_tokens,
     text_tokens,
     value_tokens,
@@ -98,3 +101,26 @@ class TestVerdictUsesArea(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestContextIsNotDataVolume(unittest.TestCase):
+    """面积量的是决策上下文，不是数据体积。"""
+
+    def test_same_handles_same_cost_regardless_of_size(self):
+        small = {"rows": [{"a": i} for i in range(3)]}
+        big = {"rows": [{"a": i} for i in range(300)]}
+        # 不是"完全相同"，而是"有界"：数据翻 100 倍，成本最多涨到封顶值。
+        self.assertLessEqual(context_tokens(big), PREVIEW_CAP + 4)
+        self.assertLess(context_tokens(big) / context_tokens(small), 5)
+
+    def test_one_handle_is_bounded(self):
+        huge = {"rows": [{"a": i, "b": "x" * 50} for i in range(2000)]}
+        self.assertLessEqual(context_tokens(huge), PREVIEW_CAP + 4)
+
+    def test_more_handles_still_cost_more(self):
+        one = {"a": 1}
+        many = {f"h{i}": i for i in range(10)}
+        self.assertGreater(context_tokens(many), context_tokens(one))
+
+    def test_context_of_is_monotone_but_capped(self):
+        self.assertGreaterEqual(context_of({"x": "1"}), context_of(None))
+        self.assertLessEqual(context_of({"x": "y" * 10000}), PREVIEW_CAP + 4)

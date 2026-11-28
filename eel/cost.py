@@ -60,6 +60,33 @@ def value_tokens(payload: Any) -> int:
     return text_tokens(raw)
 
 
+# 单个句柄在上下文里最多计入多少 token。
+#
+# 为什么必须封顶：面积要度量的是**决策成本**，不是数据体积。真实系统里一大坨数据
+# 放在文件/工具里，进上下文的只是"句柄 + 摘要"。不封顶的话，同一条路线在 300 行
+# 数据上会比 30 行"贵"十倍，于是"该合并哪一步"由数据量决定而不是由结构决定，
+# 那个口径就没有意义了（验证实验里九个任务面积差 3.5 倍就是这么来的）。
+PREVIEW_CAP = 40
+
+# 一个句柄名在上下文里的固定成本（名字 + 结构标记）
+HANDLE_OVERHEAD = 4
+
+
+def context_of(payload: Any) -> int:
+    """一个句柄进入上下文的成本：固定开销 + 有界预览。"""
+    if payload is None:
+        return HANDLE_OVERHEAD
+    return HANDLE_OVERHEAD + min(value_tokens(payload), PREVIEW_CAP)
+
+
+def context_tokens(state: dict[str, Any]) -> int:
+    """整个状态进入上下文的成本：按句柄逐个计，每个有界。
+
+    它随**句柄数**增长（那是决策相关的），不随**数据行数**增长。
+    """
+    return sum(context_of(value) for value in state.values())
+
+
 @dataclass(frozen=True)
 class CostVector:
     steps: int

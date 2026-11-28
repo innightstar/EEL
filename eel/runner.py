@@ -17,7 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .cost import BASE_PER_STEP, instruction_tokens, text_tokens, value_tokens
+from .cost import (
+    BASE_PER_STEP,
+    context_tokens,
+    instruction_tokens,
+    text_tokens,
+    value_tokens,
+)
 from .evaluate import Outcome, evaluate, task_done
 from .model import Action, Asset, AssetKind, AssetSet, DELEGATE_TOOL
 from .tools import Toolbox, digest
@@ -151,7 +157,7 @@ class Runner:
         area = 0          # 上下文面积 = Σ 每步上下文长度
         # 初始上下文就是任务本身（需求 + 现场）。它每一步都要被带上——这正是
         # 委派能省的东西：子代理只看 reads 声明的切片，不看这一坨。
-        history = value_tokens(state)
+        history = context_tokens(state)
         used: list[str] = []
         validated: list[str] = []
         deviation = False
@@ -196,7 +202,7 @@ class Runner:
                     seq += 1
                     continue
                 before = {k: state.get(k) for k in asset.reads}
-                state_before = value_tokens(state)
+                state_before = context_tokens(state)
 
                 if asset.action.tool == DELEGATE_TOOL:
                     # 委派：父层**付一次**自己的上下文（要拿它做委派决策），
@@ -228,7 +234,7 @@ class Runner:
                         if h in sub_res.state:
                             state[h] = sub_res.state[h]
                     # 交接后父上下文收缩为结果摘要，而不是继续背负原来的大状态
-                    history = value_tokens({h: state.get(h) for h in asset.writes})
+                    history = context_tokens({h: state.get(h) for h in asset.writes})
                     outcome_ok = sub_res.success
                     outcome_note = "delegated"
                 else:
@@ -236,7 +242,7 @@ class Runner:
                     ctx = instruction_tokens(asset) + history
                     area += ctx
                     outcome = self.toolbox.call(asset.action, state)
-                    history += max(0, value_tokens(state) - state_before)
+                    history += max(0, context_tokens(state) - state_before)
                     steps += 1
                     outcome_ok = outcome.ok
                     outcome_note = outcome.note
@@ -360,13 +366,14 @@ class Runner:
         if not _done(state):
             while steps < max_steps and not _done(state):
                 tool = self.agent.next_tool(state, rng)
-                state_before = value_tokens(state)
+                state_before = context_tokens(state)
                 # 探索不知道自己要读什么，保守按全量状态计入——否则会得出
-                # "探索比走路线更省上下文"这种反直觉且错误的结论
-                ctx = BASE_PER_STEP + text_tokens(tool) + value_tokens(state) + history
+                # "探索比走路线更省上下文"这种反直觉且错误的结论。
+                # 但"全量"仍然是**按句柄计**，不是整坨数据（见 cost.PREVIEW_CAP）。
+                ctx = BASE_PER_STEP + text_tokens(tool) + context_tokens(state) + history
                 area += ctx
                 out = self.toolbox.call(Action(tool=tool), state)
-                history += max(0, value_tokens(state) - state_before)
+                history += max(0, context_tokens(state) - state_before)
                 steps += 1
                 explore_steps += 1
                 explore_prop = _propensity(matched, None, max(explore_propensity, 0.0))
