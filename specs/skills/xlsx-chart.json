@@ -17,12 +17,21 @@
       "expects": ["raw exists"]
     },
     {
+      "id": "data_validate",
+      "tool": "data_validate",
+      "from_declaration": "数据校验",
+      "claim": "图表画的是清洗后的数据，脏值会直接歪曲图形",
+      "reads": ["raw"],
+      "writes": ["rows", "valid"],
+      "expects": ["valid is_true"]
+    },
+    {
       "id": "pivot",
       "tool": "pivot",
       "from_declaration": "按维度聚合",
       "claim": "图表画的是聚合值，不是原始行",
-      "reads": ["raw"],
-      "writes": ["rows", "summary"],
+      "reads": ["rows"],
+      "writes": ["summary"],
       "expects": ["summary exists"]
     },
     {

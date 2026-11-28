@@ -296,7 +296,10 @@ def _type_name(value: Any) -> str:
 
 
 def _fail(atom: Atom, reason: str, actual: Any = None) -> Failure:
-    return Failure(atom.describe(), reason, actual, atom.value, atom.handle)
+    # 无右值断言（`is_true` / `exists`）的 value 是 MISSING 哨兵，不能让它漏进
+    # Failure——它会被写进 trace，而 json 不认识这个类型，整条记录就写不出去。
+    expected = None if atom.value is MISSING else atom.value
+    return Failure(atom.describe(), reason, actual, expected, atom.handle)
 
 
 def _compare(atom: Atom, found: bool, actual: Any) -> Verdict:

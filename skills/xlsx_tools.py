@@ -65,11 +65,14 @@ def register(box: Toolbox) -> Toolbox:
         return StepOutcome(bool(rows), f"有效 {len(rows)} 行")
 
     def pivot(state: dict[str, Any], args: dict[str, Any]) -> StepOutcome:
-        # 图表技能没有单独的校验步，所以这里顺带清洗（声明里就是这么分的）
+        # 严格：没有清洗过的行就直接失败，**不自己补洗**。
+        #
+        # 原来这里会顺手 clean 一遍，结果是删掉 `data_validate` 那一步也看不出
+        # 质量损失——工具在替步骤兜底，于是"每步都有职责"这句话就是假的，
+        # 可消融性也无从谈起。职责必须由步骤拥有。
         rows = state.get("rows")
         if rows is None:
-            rows = clean_rows(state.get("raw") or [])
-            state["rows"] = rows
+            return StepOutcome(False, "没有已清洗的行（缺数据校验步）")
         state["summary"] = summarize(rows)
         return StepOutcome(bool(state["summary"]), f"{len(state['summary'])} 个区域")
 
