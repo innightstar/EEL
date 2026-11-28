@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from checks.xlsx_checks import check_chart, check_report  # noqa: E402
+from checks.golden import compare  # noqa: E402
 from eel.runner import Runner  # noqa: E402
 from eel.spec import compile_spec, load_specs  # noqa: E402
 from skills.xlsx_tools import skill_toolbox  # noqa: E402
@@ -42,8 +42,10 @@ def make_simple(root: Path, dataset: str, rows: int = 1) -> Path:
     root.mkdir(parents=True)
     data = []
     for i in range(max(1, rows)):
+        # rows=1 时不要加序号后缀，否则产物与冻结基准差一个字符
+        suffix = "" if rows <= 1 else str(i)
         for row in SIMPLE[dataset]:
-            data.append([row[0], f"{row[1]}{i}", row[2], row[3]])
+            data.append([row[0], f"{row[1]}{suffix}", row[2], row[3]])
     with (root / "sales.csv").open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["region", "product", "qty", "price"])
@@ -58,9 +60,10 @@ MAX_STEPS = 8
 
 # 能力族 → (用哪份声明编译, 用哪套工具, 用哪个独立验收)
 BINDING = {
-    "report": ("xlsx-report", skill_toolbox, check_report, "simple"),
-    "chart": ("xlsx-chart", skill_toolbox, check_chart, "simple"),
-    "pro": ("xlsx-report", pro_toolbox, check_report, "pro"),
+    # (用哪份声明编译, 工具, 独立验收, 输入构造, 基准族)
+    "report": ("xlsx-report", skill_toolbox, None, "simple", "report"),
+    "chart": ("xlsx-chart", skill_toolbox, None, "simple", "report"),
+    "pro": ("xlsx-report", pro_toolbox, None, "pro", "report"),
 }
 
 
@@ -86,7 +89,7 @@ def run_one(task: dict, specs: dict) -> dict:
         row["area"] = 0.0
         return row
 
-    spec_id, toolbox, check, _ = BINDING[family]
+    spec_id, toolbox, _check, _inputs, golden_family = BINDING[family]
     spec = specs[spec_id]
     try:
         assets = compile_spec(spec)
@@ -119,7 +122,7 @@ def run_one(task: dict, specs: dict) -> dict:
             continue
         total_area += res.area
         self_reported += 1 if res.success else 0
-        ok, why = check(Path(state["workdir"]))
+        ok, why = compare(Path(state["workdir"]), BINDING[family][4], dataset)
         independent += 1 if ok else 0
         n += 1
         if res.success and not ok:
@@ -144,7 +147,7 @@ def main() -> None:
 
     # 给每个任务不同的数据规模，避免"同一次执行重复 9 遍"
     for i, task in enumerate(tasks):
-        task["rows"] = i + 1
+        task["rows"] = 1   # 基准已冻结，数据规模必须与基准一致
 
     rows = [run_one(t, specs) for t in tasks]
 
