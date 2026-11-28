@@ -123,7 +123,32 @@ def validate_proposal(incumbent: AssetSet, proposal: Proposal) -> list[str]:
             if child not in proposal.assets.assets:
                 problems.append(f"{aid}: 子流 {child!r} 不存在")
 
-    # 4. 不许删掉仍被别人引用的资产
+    # 4. 数据流顺序：某个句柄若有人写，写的人必须在读它之前
+    #
+    # 这条拦的是"顺序提错了"——模型完全可能提出"先聚合再 join"这种候选。
+    # 不检查的话，运行期才在工具里 KeyError，看起来像框架坏了。
+    for aid in sorted(added | changed):
+        asset = proposal.assets.assets[aid]
+        if asset.kind is not AssetKind.ROUTE:
+            continue
+        writers: dict[str, list[int]] = {}
+        for idx, child in enumerate(asset.children):
+            flow = proposal.assets.assets.get(child)
+            if flow is None:
+                continue
+            for handle in flow.writes:
+                writers.setdefault(handle, []).append(idx)
+        for idx, child in enumerate(asset.children):
+            flow = proposal.assets.assets.get(child)
+            if flow is None:
+                continue
+            for handle in flow.reads:
+                spots = writers.get(handle)
+                if spots and min(spots) > idx:
+                    problems.append(
+                        f"{asset.id}: {child} 读 {handle!r}，但产出它的流在更后面")
+
+    # 5. 不许删掉仍被别人引用的资产
     referenced: set[str] = set()
     for asset in proposal.assets.assets.values():
         referenced.update(asset.children)
@@ -151,8 +176,14 @@ def _measure(
     prepare: PrepareFn,
     repeats: int,
 ) -> tuple[float, float]:
+    """回传 (质量, 平均面积)。
+
+    `verify` 可以回 bool，也可以回 [0,1] 的**分档得分**。分档很重要：
+    像"四个 sheet 缺一个就算失败"这种全有全无的验收，会让"补对了三步"看起来
+    和"什么都没做"一样，进化就永远迈不出第一步。
+    """
     task_list = list(tasks)
-    passed = 0
+    score_total = 0.0
     area_total = 0.0
     n = 0
     for task in task_list:
@@ -160,10 +191,14 @@ def _measure(
             t = prepare(task) if prepare is not None else task
             res = run(assets, t, i)
             ok, _ = verify(t)
-            passed += 1 if ok else 0
+            if isinstance(ok, bool):
+                score = 1.0 if ok else 0.0
+            else:
+                score = max(0.0, min(1.0, float(ok)))
+            score_total += score
             area_total += res.area
             n += 1
-    return (passed / n if n else 0.0), (area_total / n if n else 0.0)
+    return (score_total / n if n else 0.0), (area_total / n if n else 0.0)
 
 
 def adjudicate(
@@ -194,6 +229,11 @@ def adjudicate(
     if q_new > q_now + 1e-9:
         outcome.verdict = ACCEPT
         outcome.reasons = [f"质量提升 {q_now:.2f}→{q_new:.2f}"]
+        return outcome
+    if q_now <= 1e-9:
+        # 两边都没做成任何事。这时比面积毫无意义——失败运行的面积只反映
+        # 探索跑了多少步，不反映方案好坏。（evalkit 里也踩过同一个坑。）
+        outcome.reasons = ["两边质量都是 0，面积无可比性"]
         return outcome
     if a_new < a_now - 1e-9:
         outcome.verdict = ACCEPT
