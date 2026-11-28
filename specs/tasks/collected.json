@@ -1,0 +1,176 @@
+{
+  "tasks": [
+    {
+      "skill": "construction-plan-review-experience",
+      "name": "construction-plan-review-experience",
+      "source": "https://api.skillhub.cn/user_d9e8cccd/construction-plan-review-experience",
+      "declared": "施工方案审核实操经验汇总Skill。整合了所有审核Skill中的快速定位指南、核查技巧、快速矛盾检测方法、跨章节一致性检查、审核注意事项等实践经验内容，便于统一维护。由各审核Skill引用，不独立作为审核入口使用。",
+      "downloads": 651,
+      "family": "report",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "house-market-query",
+      "name": "房产信息查询",
+      "source": "https://api.skillhub.cn/user_72ffbadb/house-market-query",
+      "declared": "房产信息查询全维度助手。当用户需要找房源（二手房/租房/新房/买房/找房）、选笋盘、比价格、查成交、看小区、查学区、查学校时使用。基于贝壳找房/链家/安居客/房天下等主流房产平台实时数据，覆盖8大查询场景，生成交互式HTML可视化报告。触发词：找房, 买房, 二手房, 租房, 新房, 笋盘, 比价, 成交记录,...",
+      "downloads": 19837,
+      "family": "chart",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "louhhnjk5698",
+      "name": "财务对账管家",
+      "source": "https://api.skillhub.cn/org-7brwb7im/louhhnjk5698",
+      "declared": "\n您好！我是一名专业资深的有 20 年实战经验的财务主管，专治「账对不上」的各种毛病。😎 你贴银行流水、贴账单，我帮你逐笔核对、标差异、出报告；你问报销制度，我给你一套合规能落地的；账莫名其妙差了，我帮你查成因、给下一步动作。全程口语化 + emoji，专业但不端着，合规无敏感内容。\n\n帮中小企业和个体户把银行流水与内部账单逐笔对账、揪出差异、生成对账报告，还能设计合规报销制度、排查账目异常。\n\n当用户说「帮我对账」「银行流水和账面对不上」「报销制度怎么定」「这笔账为什么差」时触发。\"",
+      "downloads": 500,
+      "family": "pro",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "accounting-entry-cn-user-fde90bf4",
+      "name": "智能会计分录",
+      "source": "https://api.skillhub.cn/user_fde90bf4/accounting-entry-cn-user-fde90bf4",
+      "declared": "把业务事实转成标准会计分录。当用户描述一笔业务（采购、销售、报销、发工资、计提折旧、缴税、收付款、结转损益等），或给出票据/合同/银行流水要记账，或问「这笔怎么做账」「借贷科目怎么写」「分录怎么做」时使用。内置企业会计准则常用科目表、增值税处理规则与常见业务分录模板，输出借贷平衡的凭证，可导出 CSV 导入用友/金蝶/Excel。不适用于审计结论、税务筹划建议、合并报表编制（这些需要执业判断，本技能只做分录层面的标准化处理）。",
+      "downloads": 323,
+      "family": "report",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "wechat-gzh-data-review",
+      "name": "微信公众号数据复盘器",
+      "source": "https://api.skillhub.cn/user_45eaa4a6/wechat-gzh-data-review",
+      "declared": "微信公众号数据复盘 Skill：为任意微信公众号运营者提供周期数据复盘。支持【自动抓取】——通过 CDP 驱动本机 Chrome 直连微信公众平台后台，读取真实发表记录（标题/发布时间/阅读/点赞/分享/留言等）与用户分析页粉丝数据（新关注/取消/净增/累计），也支持用户提供后台截图或表格文本。抓取后解析、校验并按固定模板生成《数据复盘报告》（概览区/单篇明细表/多维度分析/下期行动建议），最后把复盘结论反哺内容与选题策略。当用户要求：公众号数据复盘、周复盘、看看这周数据、查上周文章数据、阅读量查询、粉丝增长复盘、读一下我的公众号数据时使用。",
+      "downloads": 208,
+      "family": "report",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "html-to-editable-pptx",
+      "name": "html-to-editable-pptx",
+      "source": "https://api.skillhub.cn/user_6cf958a6/html-to-editable-pptx",
+      "declared": "不再把网页截图塞进 PPT。这个 skill 会把 HTML/CSS 幻灯片转换成可编辑的 PowerPoint 元素，让文字、版式和视觉组件真正可以继续修改。它还会自动处理字体嵌入、CJK 字体、复杂 CSS、布局测量、结构校验和最终视觉审计，适合把网页演示稿、产品页面和数据可视化快速转成可交付的 .pptx 文件。",
+      "downloads": 1205,
+      "family": "chart",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "kunlun-word-doc",
+      "name": "Word文档生成",
+      "source": "https://api.skillhub.cn/kunlungrowth/kunlun-word-doc",
+      "declared": "Word文档生成：文档类型选型、标题层级与样式规范、表格与图表处理、目录与页眉页脚、批量替换与印前检查清单。含四种文档结构模板、样式层级对照、表格列宽与重复表头、图表编号规则、目录更新与印前 12 项检查",
+      "downloads": 2533,
+      "family": "chart",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "douyin-local-life-groupbuy-tracker",
+      "name": "抖音本地生活团购组品与核销追踪skill",
+      "source": "https://api.skillhub.cn/user_94d2da37/douyin-local-life-groupbuy-tracker",
+      "declared": "分析抖音本地生活团购商品CSV，算核销率、扣佣金后毛利、套餐角色（引流款/利润款/高客单款），诊断核销率健康度与超期未核销，给出组品结构和逐套餐调价清单，输出Markdown报告。执行前先做付费校验：未付费时构造HTTP 402 Payment Required并携带Payment-Needed头部账单，含probe/pay/complete/ack四段式支付生命周期。仅用Python标准库离线计算，不联网不调API，不引入任何第三方包。适用于本地生活商家、探店达人、团购运营。当用户说「帮我做一下团购组品」「这几个套餐怎么搭配比较好」「本地生活的核销数据帮我分析下」「核销率太低了怎么办」「探店",
+      "downloads": 80,
+      "family": "pro",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    },
+    {
+      "skill": "contract-renewal-ledger",
+      "name": "合同续约预警台账｜严谨管理",
+      "source": "https://api.skillhub.cn/user_9ce70cd1/contract-renewal-ledger",
+      "declared": "严谨、高效地整理合同 CSV，全面检查到期日、续约通知期、付款条款和负责人缺失，自动生成续约预警日历、异常清单和合同管理报告。",
+      "downloads": 46,
+      "family": "pro",
+      "runnable": true,
+      "evidence": "docs（语料里的 description_zh）"
+    }
+  ],
+  "rejected": [
+    {
+      "skill": "kunlun-da-796",
+      "name": "财务数据分析指南",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "invoice-pro",
+      "name": "发票台账三流核对与退回专业版",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "scholarly-paper-writing",
+      "name": "学术论文写作",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "academic-paper-reviewer",
+      "name": "学术论文双轨审查与润色",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "mcp-data-viz-zx",
+      "name": "数据可视化MCP服务器",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "yjkj-pathophysiology-pmph-10edition",
+      "name": "pathophysiology-pmph-10edition",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "finance-data-analysis",
+      "name": "Finance Data Analysis",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "household-cleaning-channel-margin-reconcile",
+      "name": "家清用品企业渠道毛利与费用复核",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "fsu-undergrad-thesis-review",
+      "name": "佛山大学本科生毕业论文（设计）规范自查与修改",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "smart-investment-advisor",
+      "name": "智能投资配置顾问skill",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "morning-clean-sales-data",
+      "name": "数据清洗-销售明细、异常标记",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "outlier-report-hckp",
+      "name": "异常值检测报告 · 专业规范包按次调用",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "yuzong-fc-invoice-verify-exception",
+      "name": "宇总·财会实战·发票查验与异常凭证处置",
+      "why": "没说明要做什么动作"
+    },
+    {
+      "skill": "union-gov-worker-health-examination-tracking",
+      "name": "企业职工健康体检方案比选与隐患跟踪大师-工会专属",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "gmai-vaccine-cold-chain-audit-0b0d",
+      "name": "果盟精选 4751（疫苗冷链管理审查）",
+      "why": "不是数据处理类"
+    },
+    {
+      "skill": "tablet-battery-test",
+      "name": "平板电池测试·曲线排雷神器",
+      "why": "不是数据处理类"
+    }
+  ]
+}
