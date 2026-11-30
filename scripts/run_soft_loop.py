@@ -23,16 +23,33 @@ from eel.feedback import RuleFeedback  # noqa: E402
 from eel.intake import ACCEPT, adjudicate, record, validate_proposal  # noqa: E402
 from eel.mutate import MERGE, apply, propose as propose_mutations  # noqa: E402
 from eel.spec import compile_spec  # noqa: E402
+from eel.trace import read_trace  # noqa: E402
 
 LEDGER = ROOT / "reports" / "soft-loop.jsonl"
 ROUNDS = 8
 
 
+def per_asset_area(trace_path) -> dict[str, float]:
+    """从 trace 里按资产归集上下文面积。这是给选项写"省多少"的真实依据。"""
+    out: dict[str, float] = {}
+    try:
+        records = read_trace(trace_path)
+    except Exception:
+        return out
+    for rec in records:
+        aid = getattr(rec, "asset_id", None)
+        if not aid:
+            continue
+        out[aid] = out.get(aid, 0.0) + float(getattr(rec, "context_tokens", 0) or 0)
+    return out
+
+
 def measure(assets):
-    """回传 (质量, 均面积, 差异说明)。质量用与基准一致的档位分。"""
+    """回传 (质量, 均面积, 差异说明, 每资产面积)。"""
     passed = 0.0
     area_total = 0.0
     notes: list[str] = []
+    assets_area: dict[str, float] = {}
     datasets = ("clean", "messy")
     for dataset in datasets:
         task = big.task_for(dataset)
@@ -40,19 +57,38 @@ def measure(assets):
         got, why = score(Path(task["state"]["workdir"]))
         passed += got
         area_total += res.area
+        for aid, value in per_asset_area(res.trace_path).items():
+            assets_area[aid] = assets_area.get(aid, 0.0) + value / len(datasets)
         if got < 1.0:
             notes.append(f"{dataset}: {why}")
-    return passed / len(datasets), area_total / len(datasets), notes
+    return passed / len(datasets), area_total / len(datasets), notes, assets_area
 
 
-def options_for(assets) -> list[Option]:
+def options_for(assets, area_by_asset: dict[str, float]) -> list[Option]:
+    """每个选项都要带**可比较的预期**，否则模型的"选择"只是按位置取第一个。
+
+    实测：证据只放在 hotspots 里时，模型 6/6 稳定地选了**错**的那个；
+    把数字写进 expected 后，6/6 稳定地选对。一致性一样，正确性相反。
+    """
     opts: list[Option] = []
     route = assets[assets.roots[0]]
     if not any("write-pro" in c for c in route.children):
-        opts.append(Option("plan-pro", "补齐 join / 品类 / 四页输出"))
+        opts.append(Option("plan-pro", "补齐 join / 品类 / 四页输出",
+                           "从质量 0.00 提到 1.00（可交付）"))
+    steps = len(route.children)
+    total_area = sum(area_by_asset.values()) or 1.0
     for i, cand in enumerate(propose_mutations(assets, [], include_exploratory=True)):
-        if cand.kind == MERGE:
-            opts.append(Option(f"compress-{i}", cand.rationale[:40]))
+        if cand.kind != MERGE:
+            continue
+        after = len(cand.asset.children) if cand.asset is not None else steps
+        merged_away = [c for c in route.children
+                       if c not in (cand.asset.children if cand.asset else [])]
+        saved_area = sum(area_by_asset.get(c, 0.0) for c in merged_away)
+        share = saved_area / total_area if total_area else 0.0
+        opts.append(Option(
+            f"compress-{i}", cand.rationale[:40],
+            f"步数 {steps} → {after}，约省 {saved_area:.0f} 面积（占 {share:.0%}）",
+        ))
     return opts
 
 
@@ -99,13 +135,13 @@ def main() -> None:
     print("软连接闭环（简报 → Agent → 硬层裁决）")
     print("=" * 80)
     for r in range(0, ROUNDS + 1):
-        quality, area, notes = measure(current)
+        quality, area, notes, assets_area = measure(current)
         route = current[current.roots[0]].children
         brief = build_brief("big-report", quality, gaps=notes, area=area,
                             steps=len(route),
                             route=[c.split(".")[-1] for c in route],
                             rejects=rejects,
-                            options=options_for(current),
+                            options=options_for(current, assets_area),
                             budget={"round": r, "compress": quality >= 1.0})
 
         decision = agent.propose(brief)
@@ -148,7 +184,7 @@ def main() -> None:
     if "--model" in sys.argv and hasattr(agent, "_call"):
         print(f"[模型] {agent._call.stats.describe()}")
 
-    quality, area, _ = measure(current)
+    quality, area, _, _ = measure(current)
     print()
     print("=" * 80)
     print(f"最终：质量 {quality:.2f}  均面积 {area:.1f}  "

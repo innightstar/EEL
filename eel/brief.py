@@ -64,7 +64,11 @@ class Brief:
             lines += [f"  - {r['id']}：{r['why']}" for r in self.recent_rejects[:3]]
         if self.options:
             lines.append("可选项：")
-            lines += [f"  - {o.id}：{o.description}" for o in self.options]
+            for o in self.options:
+                # `expected` 必须渲染。它曾经"存在但从不进简报"——
+                # 后果是模型无法把选项和成本数据对上，选择退化成按位置选。
+                suffix = f"（预期：{o.expected}）" if o.expected else ""
+                lines.append(f"  - {o.id}：{o.description}{suffix}")
         if self.budget:
             lines.append(f"预算：{self.budget}")
         return "\n".join(lines)

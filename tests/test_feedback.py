@@ -44,6 +44,28 @@ class TestBrief(unittest.TestCase):
         self.assertIn("（空）", text)
         self.assertIn("无（可交付）", text)
 
+    def test_expected_is_rendered(self):
+        """`expected` 必须进简报。
+
+        它曾经是"存在但从不渲染"的字段，后果是模型无法把选项和成本数据对上，
+        选择退化成按位置取第一个——实测 6/6 稳定地选了**错**的那个。
+        """
+        brief = _brief(options=[Option("compress-1", "合并两步",
+                                       "步数 8 → 7，约省 287 面积（占 33%）")])
+        text = brief.to_text()
+        self.assertIn("预期：", text)
+        self.assertIn("287", text)
+
+    def test_expected_survives_roundtrip(self):
+        brief = build("t", 1.0, options=[Option("c1", "合并", "省 100 面积")])
+        again = type(brief).from_dict(brief.to_dict())
+        self.assertEqual(again.options[0].expected, "省 100 面积")
+        self.assertIn("省 100 面积", again.to_text())
+
+    def test_empty_expected_adds_no_clutter(self):
+        text = build("t", 1.0, options=[Option("c1", "合并")]).to_text()
+        self.assertNotIn("预期：", text)
+
 
 class TestRuleFeedback(unittest.TestCase):
     def setUp(self):
