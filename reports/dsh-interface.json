@@ -1,0 +1,249 @@
+{
+  "api_routes": [
+    {
+      "route": "/api/remote.mux",
+      "count": 14
+    },
+    {
+      "route": "/api/file",
+      "count": 4
+    },
+    {
+      "route": "/api/session.export",
+      "count": 4
+    },
+    {
+      "route": "/api/session/uploadFileBinary",
+      "count": 3
+    },
+    {
+      "route": "/api/experimental-inspector/bootstrap",
+      "count": 3
+    },
+    {
+      "route": "/api/changes.summary",
+      "count": 2
+    },
+    {
+      "route": "/api/changes.diff",
+      "count": 2
+    },
+    {
+      "route": "/api/changes.open",
+      "count": 2
+    },
+    {
+      "route": "/api/present.open",
+      "count": 2
+    },
+    {
+      "route": "/api/present.host",
+      "count": 2
+    },
+    {
+      "route": "/api/v0/users/get_user_summary",
+      "count": 2
+    },
+    {
+      "route": "/api/v1/tools",
+      "count": 2
+    },
+    {
+      "route": "/api/ping",
+      "count": 2
+    },
+    {
+      "route": "/api/v0/check_client_update",
+      "count": 2
+    },
+    {
+      "route": "/api/v1/graphql",
+      "count": 1
+    },
+    {
+      "route": "/api/data",
+      "count": 1
+    },
+    {
+      "route": "/api/Dispatcher",
+      "count": 1
+    },
+    {
+      "route": "/api/Client",
+      "count": 1
+    },
+    {
+      "route": "/api/H2CClient",
+      "count": 1
+    },
+    {
+      "route": "/api/Pool",
+      "count": 1
+    },
+    {
+      "route": "/api/BalancedPool",
+      "count": 1
+    },
+    {
+      "route": "/api/RoundRobinPool",
+      "count": 1
+    },
+    {
+      "route": "/api/Agent",
+      "count": 1
+    },
+    {
+      "route": "/api/PoolStats",
+      "count": 1
+    },
+    {
+      "route": "/api/Connector",
+      "count": 1
+    },
+    {
+      "route": "/api/ProxyAgent",
+      "count": 1
+    },
+    {
+      "route": "/api/EnvHttpProxyAgent",
+      "count": 1
+    },
+    {
+      "route": "/api/Socks5ProxyAgent",
+      "count": 1
+    },
+    {
+      "route": "/api/RetryAgent",
+      "count": 1
+    },
+    {
+      "route": "/api/Fetch",
+      "count": 1
+    },
+    {
+      "route": "/api/EventSource",
+      "count": 1
+    },
+    {
+      "route": "/api/WebSocket",
+      "count": 1
+    },
+    {
+      "route": "/api/Cookies",
+      "count": 1
+    },
+    {
+      "route": "/api/CacheStorage",
+      "count": 1
+    },
+    {
+      "route": "/api/ContentType",
+      "count": 1
+    },
+    {
+      "route": "/api/MockClient",
+      "count": 1
+    },
+    {
+      "route": "/api/MockPool",
+      "count": 1
+    },
+    {
+      "route": "/api/MockAgent",
+      "count": 1
+    },
+    {
+      "route": "/api/SnapshotAgent",
+      "count": 1
+    },
+    {
+      "route": "/api/MockCallHistory",
+      "count": 1
+    },
+    {
+      "route": "/api/MockCallHistoryLog",
+      "count": 1
+    },
+    {
+      "route": "/api/MockErrors",
+      "count": 1
+    },
+    {
+      "route": "/api/Interceptors",
+      "count": 1
+    },
+    {
+      "route": "/api/RedirectHandler",
+      "count": 1
+    },
+    {
+      "route": "/api/RetryHandler",
+      "count": 1
+    },
+    {
+      "route": "/api/Errors",
+      "count": 1
+    },
+    {
+      "route": "/api/DiagnosticsChannel",
+      "count": 1
+    },
+    {
+      "route": "/api/Debug",
+      "count": 1
+    },
+    {
+      "route": "/api/Util",
+      "count": 1
+    },
+    {
+      "route": "/api/GlobalInstallation",
+      "count": 1
+    },
+    {
+      "route": "/api/api-lifecycle",
+      "count": 1
+    }
+  ],
+  "websocket": [],
+  "headers": [
+    {
+      "name": "x-dsh-auth-token",
+      "count": 30
+    },
+    {
+      "name": "x-deepseek-harness-user-id",
+      "count": 5
+    },
+    {
+      "name": "x-deepseek-request-id",
+      "count": 1
+    },
+    {
+      "name": "x-deepseek-harness-session-id",
+      "count": 1
+    },
+    {
+      "name": "x-deepseek-harness-compact",
+      "count": 1
+    }
+  ],
+  "auth": [
+    {
+      "token": "'authorization'",
+      "count": 107
+    },
+    {
+      "token": "\"authorization\"",
+      "count": 71
+    },
+    {
+      "token": "\"bearer \"",
+      "count": 11
+    },
+    {
+      "token": "'bearer '",
+      "count": 2
+    }
+  ]
+}
