@@ -111,7 +111,7 @@ CARDS = [
     {
         "id": "eel-dep-repair",
         "name": "eel:dep-repair",
-        "source": "本仓库 eel-replica（assets/nodes/route.repair-missing-dep）",
+        "source": "本仓库 EEL（assets/nodes/route.repair-missing-dep）",
         "evidence": "executed",
         "domain": "code.repair",
         "produces": ["build_ok", "tests_pass"],

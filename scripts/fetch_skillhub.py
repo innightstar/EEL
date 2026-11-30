@@ -27,7 +27,7 @@ from eel.skillhub import SkillRecord, corpus_stats, from_api_record  # noqa: E40
 
 
 API = "https://api.skillhub.cn/api/skills"
-UA = "eel-replica/0.1 (skill catalog probe; contact: local)"
+UA = "EEL/0.1 (skill catalog probe; contact: local)"
 
 
 def fetch_page(

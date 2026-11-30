@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 API = "https://api.skillhub.cn/api/skills"
-UA = "eel-replica/0.1 (skill catalog probe)"
+UA = "EEL/0.1 (skill catalog probe)"
 KEYWORD = "招投标"  # 样本里有大量这类技能，容易判断是否真的过滤
 
 

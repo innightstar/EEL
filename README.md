@@ -1,9 +1,11 @@
-# EEL 复刻骨架（M0–M1）
+# @innightstar's EEL
+
+**资产进化层**（Experience Evolution Layer）——让任务经验可跨会话复用的最小实现。
 
 > 架构总览（一页纸）：[ARCHITECTURE.md](ARCHITECTURE.md)
-> 完整设计规格：[../EEL-复刻规格.md](../EEL-复刻规格.md)
+> 发布说明：[PUBLISH.md](PUBLISH.md) · 许可证：[MIT](LICENSE)
 
-EEL = Experience **Evaluation** Layer，但它的实质不是记忆层，是**资产进化层**。
+EEL 最早被读作 Experience **Evaluation** Layer，但它的实质不是记忆层，是**资产进化层**。
 
 三个动词：**创造**（变异出新资产）、**优化**（改好资产）、**淘汰**（把低价值资产移出热路径）。
 其余全部是服务这三件事的基础设施。
