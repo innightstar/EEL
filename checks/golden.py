@@ -33,6 +33,33 @@ def _norm(value):
     return value
 
 
+def compare_with(golden: dict, workdir: Path) -> tuple[bool, str]:
+    """拿**内存里的基准**逐格比。规模实验里每个任务都有自己的基准。"""
+    from openpyxl import load_workbook
+
+    out = Path(workdir) / "report.xlsx"
+    if not out.exists():
+        return False, "report.xlsx 不存在"
+    wb = load_workbook(out, read_only=True)
+    try:
+        for sheet, want_rows in golden["sheets"].items():
+            if sheet not in wb.sheetnames:
+                return False, f"缺 sheet {sheet}"
+            got_rows = [list(r) for r in wb[sheet].iter_rows(values_only=True)]
+            if len(got_rows) != len(want_rows):
+                return False, f"{sheet} 行数 {len(got_rows)} != 基准 {len(want_rows)}"
+            for r, (got, want) in enumerate(zip(got_rows, want_rows), start=1):
+                if len(got) != len(want):
+                    return False, f"{sheet} 第 {r} 行列数 {len(got)} != {len(want)}"
+                for c, (g, w) in enumerate(zip(got, want), start=1):
+                    if _norm(g) != _norm(w):
+                        return False, (f"{sheet} 第 {r} 行第 {c} 列："
+                                       f"实际 {g!r} ≠ 基准 {w!r}")
+    finally:
+        wb.close()
+    return True, "逐格与基准一致"
+
+
 def compare(workdir: Path, family: str, dataset: str) -> tuple[bool, str]:
     from openpyxl import load_workbook
 
