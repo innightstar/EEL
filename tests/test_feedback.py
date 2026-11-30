@@ -67,6 +67,44 @@ class TestBrief(unittest.TestCase):
         self.assertNotIn("预期：", text)
 
 
+    def test_rich_renders_option_meta(self):
+        """元信息是决策的原材料，必须进简报。
+
+        实测：极简简报下模型正确率 40%，带元信息 100%（+34% prompt tokens）。
+        两次的**一致率都是 100%**——所以只看一致率会以为两者一样好。
+        """
+        o = Option("compress-3", "合并汇总与排行", assets=["flow.pivot", "flow.agg"],
+                   steps_before=5, steps_after=4, delta_area=-340,
+                   delta_quality=0.0, reversible=True,
+                   provenance="why.claim「汇总需先行」；证据 2 条",
+                   trials=1, outcome="上次质量持平", risk="排行依赖汇总顺序")
+        text = build("t", 1.0, options=[o]).to_text(rich=True)
+        for token in ("触及：flow.pivot", "步数：5 → 4", "Δ面积 -340",
+                      "Δ质量 +0.00", "可逆", "出处：why.claim",
+                      "历史：试过 1 次", "风险：排行依赖汇总顺序"):
+            self.assertIn(token, text)
+
+    def test_minimal_hides_option_meta(self):
+        o = Option("compress-3", "合并汇总与排行", assets=["flow.pivot"],
+                   delta_area=-340, reversible=True, risk="x")
+        text = build("t", 1.0, options=[o]).to_text(rich=False)
+        self.assertNotIn("触及：", text)
+        self.assertNotIn("Δ面积", text)
+        self.assertNotIn("风险：", text)
+        self.assertIn("compress-3", text)
+
+    def test_option_without_meta_renders_cleanly(self):
+        """没有元信息时不该出现空字段噪音。"""
+        text = build("t", 1.0, options=[Option("c1", "合并两步")]).to_text(rich=True)
+        self.assertNotIn("触及：", text)
+        self.assertNotIn("历史：", text)
+        self.assertNotIn("预期：", text)
+
+    def test_irreversible_is_flagged_loudly(self):
+        o = Option("c1", "合并写出", reversible=False)
+        self.assertIn("不可逆", build("t", 1.0, options=[o]).to_text(rich=True))
+
+
 class TestRuleFeedback(unittest.TestCase):
     def setUp(self):
         self.agent = RuleFeedback()

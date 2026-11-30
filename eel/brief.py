@@ -23,11 +23,27 @@ from typing import Any
 
 @dataclass
 class Option:
-    """可选项：一条候选的**一句话说明**。真正的资产变体由提案者构造。"""
+    """可选项 + **判别所需的元信息**。
+
+    只给一行描述是不够的：实测模型在信息不足时会退化成"选第一个"，
+    而且 100% 一致地选错。元信息不是装饰，是决策的原材料。
+    """
 
     id: str
     description: str
     expected: str = ""          # 提案者自报的预期（只作参考，不作为裁决依据）
+
+    # ---- 元信息（都可缺省；缺省时不渲染，保持向后兼容）----
+    assets: list[str] = field(default_factory=list)   # 这一项会触及哪些资产
+    steps_before: int | None = None
+    steps_after: int | None = None
+    delta_area: float | None = None        # 预期面积变化（负数=省）
+    delta_quality: float | None = None     # 预期质量变化（负数=退步）
+    reversible: bool | None = None         # 能不能撤回
+    risk: str = ""                         # 已知风险（自由文本，短）
+    provenance: str = ""                   # 出处：why.claim + 证据条数
+    trials: int = 0                        # 这一项试过几次
+    outcome: str = ""                      # 上次尝试的结果
 
 
 @dataclass
@@ -43,8 +59,12 @@ class Brief:
     options: list[Option] = field(default_factory=list)
     budget: dict[str, Any] = field(default_factory=dict)
 
-    def to_text(self) -> str:
-        """给 Agent 读的形态。要短——简报的价值在于"少"，不在于"全"。"""
+    def to_text(self, rich: bool = True) -> str:
+        """给 Agent 读的形态。
+
+        `rich=True` 渲染每个选项的元信息（默认）——那是决策的原材料；
+        `rich=False` 是旧的极简形态，保留下来做对照实验。
+        """
         lines = [
             f"任务：{self.task}",
             f"与基准的一致度：{self.quality:.2f}",
@@ -65,10 +85,10 @@ class Brief:
         if self.options:
             lines.append("可选项：")
             for o in self.options:
-                # `expected` 必须渲染。它曾经"存在但从不进简报"——
-                # 后果是模型无法把选项和成本数据对上，选择退化成按位置选。
                 suffix = f"（预期：{o.expected}）" if o.expected else ""
                 lines.append(f"  - {o.id}：{o.description}{suffix}")
+                if rich:
+                    lines += _option_meta(o)
         if self.budget:
             lines.append(f"预算：{self.budget}")
         return "\n".join(lines)
@@ -137,3 +157,29 @@ def build(
         options=list(options or []),
         budget=dict(budget or {}),
     )
+
+
+def _option_meta(o: Option) -> list[str]:
+    """一条选项的元信息。只渲染**有值**的行，避免空字段变成噪音。"""
+    out: list[str] = []
+    if o.assets:
+        out.append(f"      触及：{', '.join(o.assets)}")
+    if o.steps_before is not None and o.steps_after is not None:
+        out.append(f"      步数：{o.steps_before} → {o.steps_after}")
+    bits: list[str] = []
+    if o.delta_area is not None:
+        bits.append(f"Δ面积 {o.delta_area:+.0f}")
+    if o.delta_quality is not None:
+        bits.append(f"Δ质量 {o.delta_quality:+.2f}")
+    if o.reversible is not None:
+        bits.append("可逆" if o.reversible else "**不可逆**")
+    if bits:
+        out.append("      预期：" + "，".join(bits))
+    if o.provenance:
+        out.append(f"      出处：{o.provenance}")
+    if o.trials or o.outcome:
+        tried = f"试过 {o.trials} 次" if o.trials else ""
+        out.append("      历史：" + "；".join(x for x in (tried, o.outcome) if x))
+    if o.risk:
+        out.append(f"      风险：{o.risk}")
+    return out

@@ -26,3 +26,10 @@
 {"at": "2026-11-30T16:00:42+00:00", "proposal": "compress-6", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1011.5, 786.0], "reasons": ["质量持平，面积下降 1011.5→786.0"]}
 {"at": "2026-11-30T16:00:43+00:00", "proposal": "compress-5", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [786.0, 611.5], "reasons": ["质量持平，面积下降 786.0→611.5"]}
 {"at": "2026-11-30T16:00:45+00:00", "proposal": "compress-3", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [611.5, 503.5], "reasons": ["质量持平，面积下降 611.5→503.5"]}
+{"at": "2026-11-30T16:23:59+00:00", "proposal": "plan-pro", "author": "human", "kind": "plan", "verdict": "accept", "quality": [0.0, 1.0], "area": [4057.5, 1773.0], "reasons": ["质量提升 0.00→1.00"]}
+{"at": "2026-11-30T16:24:01+00:00", "proposal": "compress-11", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1773.0, 1485.5], "reasons": ["质量持平，面积下降 1773.0→1485.5"]}
+{"at": "2026-11-30T16:24:02+00:00", "proposal": "compress-10", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1485.5, 1237.0], "reasons": ["质量持平，面积下降 1485.5→1237.0"]}
+{"at": "2026-11-30T16:24:04+00:00", "proposal": "compress-8", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1237.0, 1011.5], "reasons": ["质量持平，面积下降 1237.0→1011.5"]}
+{"at": "2026-11-30T16:24:05+00:00", "proposal": "compress-6", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1011.5, 786.0], "reasons": ["质量持平，面积下降 1011.5→786.0"]}
+{"at": "2026-11-30T16:24:05+00:00", "proposal": "compress-5", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [786.0, 611.5], "reasons": ["质量持平，面积下降 786.0→611.5"]}
+{"at": "2026-11-30T16:24:07+00:00", "proposal": "compress-3", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [611.5, 503.5], "reasons": ["质量持平，面积下降 611.5→503.5"]}

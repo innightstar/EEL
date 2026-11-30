@@ -72,10 +72,15 @@ def options_for(assets, area_by_asset: dict[str, float]) -> list[Option]:
     """
     opts: list[Option] = []
     route = assets[assets.roots[0]]
-    if not any("write-pro" in c for c in route.children):
-        opts.append(Option("plan-pro", "补齐 join / 品类 / 四页输出",
-                           "从质量 0.00 提到 1.00（可交付）"))
     steps = len(route.children)
+    if not any("write-pro" in c for c in route.children):
+        opts.append(Option(
+            "plan-pro", "补齐缺失能力：join / 品类 / 四页输出",
+            assets=["flow.big.join", "flow.big.agg-category", "flow.big.write-pro"],
+            steps_before=steps, steps_after=steps + 3,
+            delta_area=None, delta_quality=+1.00,
+            provenance="基准差异指出的缺口（缺 join 列 / 品类 / 区域）",
+        ))
     total_area = sum(area_by_asset.values()) or 1.0
     for i, cand in enumerate(propose_mutations(assets, [], include_exploratory=True)):
         if cand.kind != MERGE:
@@ -86,8 +91,13 @@ def options_for(assets, area_by_asset: dict[str, float]) -> list[Option]:
         saved_area = sum(area_by_asset.get(c, 0.0) for c in merged_away)
         share = saved_area / total_area if total_area else 0.0
         opts.append(Option(
-            f"compress-{i}", cand.rationale[:40],
-            f"步数 {steps} → {after}，约省 {saved_area:.0f} 面积（占 {share:.0%}）",
+            f"compress-{i}", cand.rationale[:60],
+            assets=merged_away,
+            steps_before=steps, steps_after=after,
+            delta_area=-saved_area, delta_quality=0.0,
+            # 合并本身无法用现有变异集拆回，但这是**提案**不是承诺：
+            # 硬层会先测质量再决定是否接受，所以这里不标"不可逆"。
+            provenance=f"合并 {len(merged_away)} 条流；占当前面积 {share:.0%}",
         ))
     return opts
 
