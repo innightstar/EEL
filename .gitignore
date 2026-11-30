@@ -1,10 +1,15 @@
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
-.venv/
 
-# 杩愯浜х墿锛歵race 鏄簮鏁版嵁锛屼絾涓嶈繘鐗堟湰搴擄紙浣撻噺澶э級
+# Virtualenvs
+.venv/
+.venv*/
+.pytest_cache/
+
+# Run artifacts: traces are evidence but large, so not versioned
 runs/
 
-# 采集日志（一次性、可重生成）
+# One-off collection logs (regenerable)
 logs/
