@@ -80,6 +80,15 @@ def main() -> None:
         server = Server(_Rule()).start()
         agent = RpcFeedback(server.host, server.port)
         print(f"[RPC] 反馈服务在 {server.host}:{server.port}")
+    elif "--model" in sys.argv:
+        from integrations.deepseek import make_caller
+
+        from eel.feedback import ModelFeedback
+
+        caller = make_caller()
+        agent = ModelFeedback(caller)
+        server = None
+        print(f"[模型] {caller.model} @ {caller.base_url}")
     else:
         server = None
         agent = RuleFeedback()
@@ -136,6 +145,8 @@ def main() -> None:
         server.stop()
         if hasattr(agent, "close"):
             agent.close()
+    if "--model" in sys.argv and hasattr(agent, "_call"):
+        print(f"[模型] {agent._call.stats.describe()}")
 
     quality, area, _ = measure(current)
     print()

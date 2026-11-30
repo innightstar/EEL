@@ -12,3 +12,10 @@
 {"at": "2026-11-30T14:15:47+00:00", "proposal": "compress-5", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1265.0, 1047.5], "reasons": ["质量持平，面积下降 1265.0→1047.5"]}
 {"at": "2026-11-30T14:15:48+00:00", "proposal": "compress-4", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1047.5, 808.0], "reasons": ["质量持平，面积下降 1047.5→808.0"]}
 {"at": "2026-11-30T14:15:48+00:00", "proposal": "compress-3", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [808.0, 503.5], "reasons": ["质量持平，面积下降 808.0→503.5"]}
+{"at": "2026-11-30T15:52:01+00:00", "proposal": "plan-pro", "author": "human", "kind": "plan", "verdict": "accept", "quality": [0.0, 1.0], "area": [4057.5, 1773.0], "reasons": ["质量提升 0.00→1.00"]}
+{"at": "2026-11-30T15:52:01+00:00", "proposal": "compress-8", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1773.0, 1665.0], "reasons": ["质量持平，面积下降 1773.0→1665.0"]}
+{"at": "2026-11-30T15:52:03+00:00", "proposal": "compress-7", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1665.0, 1438.5], "reasons": ["质量持平，面积下降 1665.0→1438.5"]}
+{"at": "2026-11-30T15:52:04+00:00", "proposal": "compress-6", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1438.5, 1265.0], "reasons": ["质量持平，面积下降 1438.5→1265.0"]}
+{"at": "2026-11-30T15:52:05+00:00", "proposal": "compress-5", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1265.0, 1047.5], "reasons": ["质量持平，面积下降 1265.0→1047.5"]}
+{"at": "2026-11-30T15:52:06+00:00", "proposal": "compress-4", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [1047.5, 808.0], "reasons": ["质量持平，面积下降 1047.5→808.0"]}
+{"at": "2026-11-30T15:52:06+00:00", "proposal": "compress-3", "author": "human", "kind": "compress", "verdict": "accept", "quality": [1.0, 1.0], "area": [808.0, 503.5], "reasons": ["质量持平，面积下降 808.0→503.5"]}
