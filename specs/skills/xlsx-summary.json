@@ -1,0 +1,56 @@
+{
+  "id": "xlsx-summary",
+  "teacher": "@u_8ee34d77/sales-summary-rank",
+  "source": "https://api.skillhub.cn/u_8ee34d77/sales-summary-rank",
+  "evidence": "docs",
+  "declared": "销售汇总与排行：读入明细、清洗、按区域汇总，再按金额排出前几名，输出三页工作簿。",
+  "task_class": "xlsx-summary",
+  "done": "report exists",
+  "steps": [
+    {
+      "id": "csv_load",
+      "tool": "csv_load",
+      "from_declaration": "数据读取",
+      "claim": "没有源数据就没有汇总与排行",
+      "reads": ["workdir"],
+      "writes": ["raw"],
+      "expects": ["raw exists"]
+    },
+    {
+      "id": "data_validate",
+      "tool": "data_validate",
+      "from_declaration": "数据校验",
+      "claim": "脏数据会直接歪曲排名",
+      "reads": ["raw"],
+      "writes": ["rows", "valid"],
+      "expects": ["valid is_true"]
+    },
+    {
+      "id": "pivot",
+      "tool": "pivot",
+      "from_declaration": "按区域汇总",
+      "claim": "汇总页是交付物的一部分",
+      "reads": ["rows"],
+      "writes": ["summary"],
+      "expects": ["summary exists"]
+    },
+    {
+      "id": "rank_top",
+      "tool": "rank_top",
+      "from_declaration": "排行",
+      "claim": "排行取的是金额前几名，必须先有清洗后的行",
+      "reads": ["rows"],
+      "writes": ["top"],
+      "expects": ["top exists"]
+    },
+    {
+      "id": "rank_write",
+      "tool": "rank_write",
+      "from_declaration": "输出三页工作簿",
+      "claim": "明细、汇总、排行三页缺一不可",
+      "reads": ["workdir", "rows", "summary", "top"],
+      "writes": ["report"],
+      "expects": ["report exists"]
+    }
+  ]
+}
