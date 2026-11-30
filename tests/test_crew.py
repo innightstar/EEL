@@ -233,6 +233,69 @@ class TestSubgraphRequirement(unittest.TestCase):
             self.assertEqual(agents, ["agent-7"])
 
 
+class TestGraphGate(unittest.TestCase):
+    """合并出来的图只是候选：过不了验收就不许进资产库。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.ws = Workspace(self.tmp)
+        self.commits = []
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run(self, verify=None, commit=None):
+        sub = RuleSubagent()
+        sup = Supervisor(self.ws, sub, sub, sub,
+                         verify_graph=verify, commit_graph=commit)
+        return sup.run(Requirement("t", "g", "a"))
+
+    def test_without_verifier_is_unverified_and_not_committed(self):
+        out = self._run(commit=lambda a, r: self.commits.append(r) or "sha1")
+        self.assertEqual(out.detail["graph_verdict"], "unverified")
+        self.assertEqual(self.commits, [])
+        self.assertNotIn("commit", self.ws.get("graph/0001").payload)
+
+    def test_rejected_graph_is_not_committed(self):
+        def verify(assets, req):
+            return False, ["三个子模块拼起来跑不通"]
+
+        out = self._run(verify=verify,
+                        commit=lambda a, r: self.commits.append(r) or "sha1")
+        self.assertEqual(out.detail["graph_verdict"], "reject")
+        self.assertEqual(self.commits, [])
+        payload = self.ws.get("graph/0001").payload
+        self.assertEqual(payload["verdict"], "reject")
+        self.assertIn("跑不通", payload["reasons"][0])
+        self.assertTrue(self.ws.get("graph-reject/0001"))
+
+    def test_accepted_graph_is_committed_with_sha(self):
+        def verify(assets, req):
+            return True, []
+
+        out = self._run(verify=verify, commit=lambda a, r: "abc123")
+        self.assertEqual(out.detail["graph_verdict"], "accept")
+        self.assertEqual(self.ws.get("graph/0001").payload["commit"], "abc123")
+
+    def test_verifier_receives_the_merged_assetset(self):
+        seen = {}
+
+        def verify(assets, req):
+            seen["flows"] = len(assets.assets) - 1
+            seen["route"] = assets.roots[0]
+            return True, []
+
+        self._run(verify=verify, commit=lambda a, r: "sha")
+        self.assertEqual(seen["flows"], 3)
+        self.assertEqual(seen["route"], "route.t")
+
+    def test_execution_still_succeeds_when_graph_rejected(self):
+        """图被拒 ≠ 任务失败：产物是好的，只是"学到的路线"不能用。"""
+        out = self._run(verify=lambda a, r: (False, ["语义不对"]))
+        self.assertEqual(out.status, "done")
+        self.assertEqual(out.executed, 3)
+
+
 class TestVerdict(unittest.TestCase):
     def test_describe_without_breaks(self):
         self.assertIn("未找到反例", Verdict("m1", False).describe())

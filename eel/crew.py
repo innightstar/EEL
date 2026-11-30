@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from .subgraph import MergeError, Subgraph, merge
 from .workspace import Artifact, Workspace
@@ -118,12 +118,18 @@ class Supervisor:
 
     def __init__(self, workspace: Workspace,
                  decomposer: Subagent, executor: Subagent, verifier: Subagent,
-                 *, stop_on_block: bool = True) -> None:
+                 *, stop_on_block: bool = True,
+                 verify_graph: Callable[[Any, dict], tuple[bool, list[str]]] | None = None,
+                 commit_graph: Callable[[Any, dict], str] | None = None) -> None:
         self.ws = workspace
         self.decomposer = decomposer
         self.executor = executor
         self.verifier = verifier
         self.stop_on_block = stop_on_block
+        # 合并出来的图只是**候选**：过不了验收就不许进资产库。
+        # 没有验收器时默认 unverified（不入库），而不是默认 accept。
+        self.verify_graph = verify_graph
+        self.commit_graph = commit_graph
 
     # ---- 主流程 ----
     def run(self, req: Requirement, req_name: str = "0001") -> Outcome:
@@ -232,14 +238,31 @@ class Supervisor:
                 outcome.status = "abandoned"
                 outcome.detail["merge_error"] = str(exc)
             else:
-                self.ws.put("graph", req_name,
-                            {"route": route_id,
-                             "flows": len(assets.assets) - 1,
-                             "order": report.order,
-                             "provenance": report.provenance,
-                             "summary": report.describe()},
+                # 候选路线：先验收，再决定能不能入库
+                verdict = "unverified"
+                reasons: list[str] = []
+                commit = ""
+                if self.verify_graph is not None:
+                    ok, reasons = self.verify_graph(assets, req.to_payload())
+                    verdict = "accept" if ok else "reject"
+                record = {"route": route_id,
+                          "flows": len(assets.assets) - 1,
+                          "order": report.order,
+                          "provenance": report.provenance,
+                          "summary": report.describe(),
+                          "verdict": verdict,
+                          "reasons": list(reasons)}
+                if verdict == "accept" and self.commit_graph is not None:
+                    commit = self.commit_graph(assets, req.to_payload())
+                    record["commit"] = commit
+                self.ws.put("graph", req_name, record,
                             producer=SUPERVISOR, inputs=[plan_art.ref])
                 outcome.detail["graph"] = report.describe()
+                outcome.detail["graph_verdict"] = verdict
+                if verdict == "reject":
+                    self.ws.put("graph-reject", req_name,
+                                {"reasons": list(reasons)},
+                                producer=SUPERVISOR, inputs=[f"graph/{req_name}"])
         return outcome
 
 
