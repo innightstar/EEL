@@ -31,27 +31,50 @@
 - **不要**勾选初始化 README / .gitignore / LICENSE（会与本地冲突）
 - 描述可填：`@innightstar's EEL — 资产进化层：让任务经验可跨会话复用`
 
-### 2. 方式 A：PAT（HTTPS）
+### 2. 加 deploy key（已替你生成）
+
+本机已生成密钥对，`core.sshCommand` 已在本仓库配好，只对这一个仓库生效：
+
+```
+私钥  ~/.ssh/eel_deploy
+公钥  ~/.ssh/eel_deploy.pub
+```
+
+公钥内容（整行复制）：
+
+```
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKBMFIoTann+4C8oD0C7d+WH8Ini1s+IRuNIQfjARtUf innightstar-eel-deploy
+```
+
+加到：**仓库 → Settings → Deploy keys → Add deploy key**
+
+> ⚠️ **必须勾选 "Allow write access"**，否则只能拉不能推。
+> 没勾的话 push 会报 `Permission denied (publickey)`。
+
+### 3. 推送
+
+```bash
+cd eel-replica
+ssh -T git@github.com     # 应回：Hi innightstar/eel! You've successfully authenticated...
+git push -u origin main
+```
+
+### 备选：PAT（HTTPS）
+
+不想用 deploy key 的话：
 
 1. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained**
 2. 权限：只给 `innightstar/eel` 的 **Contents: Read and write**
-3. 复制 token，执行：
+3. ```bash
+   cd eel-replica
+   git remote set-url origin https://github.com/innightstar/eel.git
+   git push -u origin main   # 用户名 innightstar，密码粘贴 PAT
+   ```
 
-```bash
-cd eel-replica
-git push -u origin main
-# 用户名：innightstar
-# 密码：粘贴 PAT（不是账号密码）
-```
+### 备选：账号级 SSH key
 
-### 3. 方式 B：SSH（推荐，长期免输）
-
-```bash
-cd eel-replica
-git remote set-url origin git@github.com:innightstar/eel.git
-ssh -T git@github.com          # 先确认密钥已加到 GitHub
-git push -u origin main
-```
+已有 `~/.ssh/id_ed25519` 的话，把它加到 GitHub 的 **Settings → SSH and GPG keys**，
+然后 `git config --unset core.sshCommand`，让全局密钥生效。
 
 ## 四、安全说明（重要）
 
