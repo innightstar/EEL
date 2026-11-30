@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,23 +79,62 @@ class SkillSpec:
         }
 
 
-def compile_spec(spec: SkillSpec, route_id: str | None = None) -> AssetSet:
+def flow_id_for(step: dict[str, Any]) -> str:
+    """按**内容**给流命名，而不是按 spec 命名空间。
+
+    这是跨类复用的前提。原来 id 是 `flow.<spec>.<step>`，于是
+    `...report.<step>` 与 `...chart.<step>` 明明结构相同（同一工具、同样的
+    读写、同样的后置条件），却被当成两条资产——实测流级复用因此是 0%，
+    每个类都自付全额训练成本。
+
+    内容相同的流应当是**同一条资产**，只是被多个技能引用。
+    """
+    key = json.dumps(
+        {
+            "tool": step["tool"],
+            "args": step.get("args") or {},
+            "reads": sorted(step.get("reads") or []),
+            "writes": sorted(step.get("writes") or []),
+            "expects": step.get("expects") or [],
+        },
+        ensure_ascii=False, sort_keys=True,
+    )
+    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
+    return f"flow.{step['tool']}-{digest}"
+
+
+def compile_spec(
+    spec: SkillSpec,
+    route_id: str | None = None,
+    base: AssetSet | None = None,
+) -> AssetSet:
     """把一份技能声明编译成资产：N 条流 + 1 条路线。
 
-    生成的每条流都带 `why`，且 evidence 指向**教师声明**——这是"模仿"的出处，
-    不是我们自己编的理由。
+    生成的每条流都带 `why`，evidence 指向**教师声明**——这是"模仿"的出处。
+
+    `base` 给定时会并入已有资产：**同一内容的流合并成一条**，两个教师各自的
+    引用都留在 `why.evidence` 里（`skill:` 前缀可追溯）。第二个使用它的技能
+    不必为同一条流再付一次训练成本。
     """
-    assets: dict[str, Asset] = {}
+    assets: dict[str, Asset] = dict(base.assets) if base is not None else {}
     children: list[str] = []
+
     for step in spec.steps:
-        flow_id = f"flow.{spec.id}.{step['id']}"
+        flow_id = flow_id_for(step)
+        citation = f"skill:{spec.teacher}"
+        declares = f"declares:{step.get('from_declaration', '')}"
+        existing = assets.get(flow_id)
+        if existing is not None:
+            if citation not in existing.why.evidence:
+                existing.why.evidence.append(citation)
+            if declares not in existing.why.evidence:
+                existing.why.evidence.append(declares)
+            children.append(flow_id)
+            continue
+
         assets[flow_id] = Asset(
             id=flow_id, kind=AssetKind.FLOW,
-            why=Rationale(
-                claim=step["claim"],
-                evidence=[f"skill:{spec.teacher}",
-                          f"declares:{step.get('from_declaration', '')}"],
-            ),
+            why=Rationale(claim=step["claim"], evidence=[citation, declares]),
             action=Action(step["tool"], dict(step.get("args") or {})),
             reads=list(step.get("reads") or []),
             writes=list(step.get("writes") or []),
@@ -114,7 +154,8 @@ def compile_spec(spec: SkillSpec, route_id: str | None = None) -> AssetSet:
         children=children,
         expects=spec.steps[-1].get("expects") or [],
     )
-    return AssetSet(assets=assets, roots=[rid])
+    roots = list(base.roots) if base is not None else []
+    return AssetSet(assets=assets, roots=roots + [rid])
 
 
 def load_specs(directory: Path | str) -> list[SkillSpec]:

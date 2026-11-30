@@ -160,3 +160,26 @@ def register(box: Toolbox) -> Toolbox:
 
 def skill_toolbox() -> Toolbox:
     return register(Toolbox())
+
+SIMPLE = {
+    "clean": [["east", "a", "2", "10"], ["east", "b", "1", "30"],
+              ["west", "a", "5", "10"]],
+    "messy": [["east", "a", "2", "10"], ["east", "b", "", "30"],
+              ["west", "a", "x", "10"], ["west", "b", "4", "5"]],
+}
+
+
+def make_simple(root, dataset: str):
+    """简易报表/图表任务的输入（region,product,qty,price）。"""
+    import csv
+    import shutil
+
+    root = Path(root)
+    if root.exists():
+        shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True)
+    with (root / "sales.csv").open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["region", "product", "qty", "price"])
+        w.writerows(SIMPLE[dataset])
+    return root

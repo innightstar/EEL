@@ -4,7 +4,7 @@
   "source": "https://api.skillhub.cn/u_8ee34d77/smart-charts",
   "evidence": "docs",
   "declared": "图表可视化：把表格数据转成图表，支持按维度聚合后出图，并在同一工作簿里保留明细。",
-  "task_class": "xlsx-report",
+  "task_class": "xlsx-chart",
   "done": "chart_ready is_true",
   "steps": [
     {
