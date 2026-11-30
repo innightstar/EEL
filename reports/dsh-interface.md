@@ -7,10 +7,10 @@
 
 | 项 | 值 |
 |---|---|
-| 应用本体 | `D:\DeepseekHarness\DeepSeek Harness.exe`（Electron） |
-| 代码 | `D:\DeepseekHarness\resources\app.asar`（单文件，182 MB，内含 `dsh/`） |
+| 应用本体 | `<安装目录>\DeepSeek Harness.exe`（Electron） |
+| 代码 | `<安装目录>\resources\app.asar`（单文件，182 MB，内含 `dsh/`） |
 | 原生模块 | `app.asar.unpacked\dsh\node_modules\…`（node-pty / koffi / @img 等） |
-| 运行期根 | `C:\Users\26512\.dsh`（`profiles` / `sessions` / `storages` / `.credentials.yaml`） |
+| 运行期根 | `~/.dsh`（`profiles` / `sessions` / `storages` / `.credentials.yaml`） |
 | 当前 profile | `desktop`（bundles：`@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app`） |
 | 本地服务 | `127.0.0.1:65114`（宿主进程 `dsh-desktop-host\lib\index.js`） |
 | 会话存储 | `~/.dsh/storages/session_projcache/sessions/<session-id>.json` |
