@@ -34,6 +34,16 @@ class Feedback:
     why: str
     escalate: bool = False        # True = 交给模型/人，而不是继续自动试
 
+    def to_dict(self) -> dict:
+        return {"choice": self.choice, "why": self.why, "escalate": self.escalate}
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> "Feedback":
+        choice = raw.get("choice")
+        return cls(choice=str(choice) if choice else None,
+                   why=str(raw.get("why") or ""),
+                   escalate=bool(raw.get("escalate")))
+
 
 @dataclass
 class Proposal:

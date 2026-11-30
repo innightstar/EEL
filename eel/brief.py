@@ -69,6 +69,38 @@ class Brief:
             lines.append(f"预算：{self.budget}")
         return "\n".join(lines)
 
+    # ---- 线上形态：RPC 只传结构，不传渲染后的文本 ----
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "task": self.task,
+            "quality": self.quality,
+            "golden_gaps": list(self.golden_gaps),
+            "area": self.area,
+            "steps": self.steps,
+            "route": list(self.route),
+            "hotspots": [dict(h) for h in self.hotspots],
+            "recent_rejects": [dict(r) for r in self.recent_rejects],
+            "options": [{"id": o.id, "description": o.description,
+                         "expected": o.expected} for o in self.options],
+            "budget": dict(self.budget),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "Brief":
+        return cls(
+            task=str(raw.get("task", "")),
+            quality=float(raw.get("quality", 0.0)),
+            golden_gaps=list(raw.get("golden_gaps") or []),
+            area=float(raw.get("area", 0.0)),
+            steps=int(raw.get("steps", 0)),
+            route=list(raw.get("route") or []),
+            hotspots=[dict(h) for h in raw.get("hotspots") or []],
+            recent_rejects=[dict(r) for r in raw.get("recent_rejects") or []],
+            options=[Option(o["id"], o.get("description", ""), o.get("expected", ""))
+                     for o in raw.get("options") or []],
+            budget=dict(raw.get("budget") or {}),
+        )
+
 
 def hotspots(area_by_asset: dict[str, int], top: int = 3) -> list[dict[str, Any]]:
     total = sum(area_by_asset.values()) or 1

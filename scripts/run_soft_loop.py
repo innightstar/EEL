@@ -72,7 +72,17 @@ def proposal_for(assets, option_id: str):
 
 
 def main() -> None:
-    agent = RuleFeedback()
+    # `--rpc` 时把反馈 Agent 放到进程外：循环代码一行不改，只换一个代理对象。
+    if "--rpc" in sys.argv:
+        from eel.feedback import RuleFeedback as _Rule
+        from eel.rpc import RpcFeedback, Server
+
+        server = Server(_Rule()).start()
+        agent = RpcFeedback(server.host, server.port)
+        print(f"[RPC] 反馈服务在 {server.host}:{server.port}")
+    else:
+        server = None
+        agent = RuleFeedback()
     current = compile_spec(big.SPEC)
     rejects: list[dict] = []
 
@@ -121,6 +131,11 @@ def main() -> None:
             rejects.clear()
         else:
             rejects.append({"id": decision.choice, "why": "；".join(result.reasons)[:60]})
+
+    if server is not None:
+        server.stop()
+        if hasattr(agent, "close"):
+            agent.close()
 
     quality, area, _ = measure(current)
     print()
