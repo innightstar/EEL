@@ -1,0 +1,100 @@
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from eel.brief import Option, build, hotspots  # noqa: E402
+from eel.feedback import RuleFeedback  # noqa: E402
+
+
+def _brief(**kw):
+    base = dict(
+        task="demo",
+        quality=1.0,
+        options=[Option("plan-pro", "补齐计划"), Option("compress-1", "合并两步")],
+    )
+    base.update(kw)
+    return build(**base)
+
+
+class TestBrief(unittest.TestCase):
+    def test_text_is_short_and_carries_the_decisions(self):
+        brief = _brief(quality=0.4, gaps=["明细 第 2 行：实际 a0 ≠ 基准 a"],
+                       area=814.5, steps=5, route=["a", "b", "c"],
+                       area_by_asset={"a": 300, "b": 100},
+                       rejects=[{"id": "compress-9", "why": "质量下降"}])
+        text = brief.to_text()
+        self.assertIn("0.40", text)
+        self.assertIn("基准 a", text)
+        self.assertIn("a -> b -> c", text)
+        self.assertIn("成本热点", text)
+        self.assertIn("最近被拒", text)
+        # 简报的价值在"少"：不该把整份 trace 塞进来
+        self.assertLess(len(text.splitlines()), 20)
+
+    def test_hotspots_rank_by_share(self):
+        ranked = hotspots({"a": 300, "b": 100, "c": 600}, top=2)
+        self.assertEqual([h["asset"] for h in ranked], ["c", "a"])
+        self.assertAlmostEqual(sum(h["share"] for h in ranked), 0.9)
+
+    def test_empty_brief_is_still_readable(self):
+        text = build("t", 0.0).to_text()
+        self.assertIn("（空）", text)
+        self.assertIn("无（可交付）", text)
+
+
+class TestRuleFeedback(unittest.TestCase):
+    def setUp(self):
+        self.agent = RuleFeedback()
+
+    def test_incomplete_quality_picks_the_plan(self):
+        fb = self.agent.propose(_brief(quality=0.4))
+        self.assertEqual(fb.choice, "plan-pro")
+        self.assertFalse(fb.escalate)
+
+    def test_incomplete_without_options_escalates(self):
+        fb = self.agent.propose(_brief(quality=0.4, options=[]))
+        self.assertIsNone(fb.choice)
+        self.assertTrue(fb.escalate, "没得选时应当升级，而不是硬试")
+
+    def test_deliverable_prefers_compression(self):
+        fb = self.agent.propose(_brief(quality=1.0))
+        self.assertEqual(fb.choice, "compress-1")
+
+    def test_rejected_options_are_not_reproposed(self):
+        fb = self.agent.propose(_brief(quality=1.0,
+                                       rejects=[{"id": "compress-1", "why": "无收益"}]))
+        self.assertIsNone(fb.choice, "被拒过的候选不该原样重提")
+
+    def test_converged_when_nothing_left(self):
+        fb = self.agent.propose(_brief(quality=1.0, options=[]))
+        self.assertIsNone(fb.choice)
+        self.assertFalse(fb.escalate, "已经可交付，不是失败，是收敛")
+
+    def test_budget_can_disable_compression(self):
+        fb = self.agent.propose(_brief(quality=1.0, budget={"compress": False}))
+        self.assertIsNone(fb.choice)
+
+
+class TestSoftLinkBoundary(unittest.TestCase):
+    """Agent 只能提，不能判——这条边界必须被钉住。"""
+
+    def test_feedback_has_no_verdict_field(self):
+        from eel.feedback import Feedback
+
+        fields = set(Feedback.__dataclass_fields__)
+        self.assertNotIn("verdict", fields)
+        self.assertNotIn("accept", fields)
+        # 它只能表达"选谁"和"要不要升级"
+        self.assertEqual(fields, {"choice", "why", "escalate"})
+
+    def test_rule_feedback_does_not_import_adjudication(self):
+        text = (ROOT / "eel" / "feedback.py").read_text(encoding="utf-8")
+        self.assertNotIn("from .intake import", text)
+        self.assertNotIn("adjudicate(", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
