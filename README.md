@@ -3,7 +3,27 @@
 **资产进化层**（Experience Evolution Layer）——让任务经验可跨会话复用的最小实现。
 
 > 架构总览（一页纸）：[ARCHITECTURE.md](ARCHITECTURE.md)
-> 发布说明：[PUBLISH.md](PUBLISH.md) · 许可证：[MIT](LICENSE)
+> **行为契约（供内部实现逐条比对）**：[CONFORMANCE.md](CONFORMANCE.md)
+> 发布与运维：[PUBLISH.md](PUBLISH.md) · 许可证：[MIT](LICENSE)
+
+## 这个仓库的两个用途
+
+**1. 从零复刻，与内部项目互相印证。**
+把"行为"写成可机械比对的条目，而不是靠读代码觉得差不多。见
+[CONFORMANCE.md](CONFORMANCE.md)：14 条契约，每条对应一个踩过的坑和一处可跑的
+回归点。内部 EEL 可以直接拿它当差分测试清单。
+
+**2. 在外部执行长任务。**
+每轮落一次 git 提交、轮次日志只追加、中断可续跑、可回退到任意历史点：
+
+```bash
+python scripts/run_long_task.py --rounds 200            # 新任务
+python scripts/run_long_task.py --rounds 200 --resume   # 断了接着跑
+```
+
+事实源是磁盘（`runs/long-state` git 仓 + `reports/long-task.jsonl`），不是内存。
+所以进程被强杀也只损失当前这一轮。实测：跑到第 2 轮中断，续跑从第 3 轮开始，
+一轮没重跑。
 
 EEL 最早被读作 Experience **Evaluation** Layer，但它的实质不是记忆层，是**资产进化层**。
 
