@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import run_big_evolution as big  # noqa: E402
 from checks.xlsx_pro import score  # noqa: E402
-from eel.amortize import Payback, account  # noqa: E402
+from eel.amortize import Payback, account, decide  # noqa: E402
 from eel.intake import ACCEPT, HUMAN, Proposal, adjudicate, validate_proposal  # noqa: E402
 from eel.mutate import MERGE, apply, propose as propose_mutations  # noqa: E402
 from eel.spec import compile_spec  # noqa: E402
@@ -123,6 +123,21 @@ def main() -> None:
     print("  能力账的回本点**不算数**：优化前那套根本做不成（质量 0），")
     print("  它省下的不是面积，是「能不能做」。那笔投入只能按业务价值摊销。")
     print("  压缩账的回本点才算数，因为它每次确实少花面积。")
+
+    print()
+    print("=" * 78)
+    print("训练到哪一档（按预估调用量）")
+    print("=" * 78)
+    for n in (5, 20, 100, 200, None):
+        d = decide(quality_now=q_final, expected_inferences=n,
+                   capability=capability, compression=compression)
+        label = "未知" if n is None else f"{n} 次"
+        print(f"  调用量 {label:>6} → {d.train}")
+    print()
+    d = decide(quality_now=q_initial, expected_inferences=20,
+               capability=capability, compression=compression)
+    print("  从零开始（质量 0）且只有 20 次调用：")
+    print("  " + d.describe().replace("\n", "\n  "))
 
 
 if __name__ == "__main__":
