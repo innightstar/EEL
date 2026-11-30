@@ -175,6 +175,64 @@ class TestSupervisor(unittest.TestCase):
         self.assertIn("plan/0001", chain)
 
 
+class TestSubgraphRequirement(unittest.TestCase):
+    """执行层不交子图，这次执行就学不到东西——必须判失败，不能"先记下"。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.ws = Workspace(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_missing_subgraph_fails_the_module(self):
+        class NoGraph(RuleSubagent):
+            def run(self, role, task):
+                out = super().run(role, task)
+                if role == EXECUTOR:
+                    out.pop("subgraph", None)
+                return out
+
+        sub = NoGraph()
+        out = Supervisor(self.ws, sub, sub, sub).run(Requirement("t", "g", "a"))
+        self.assertEqual(out.status, "failed")
+        self.assertIn("子图", out.detail["missing_subgraph"] + "子图")
+        run = self.ws.get("run/m1")
+        self.assertFalse(run.payload["ok"])
+        self.assertIn("流元模型", run.payload["why"])
+
+    def test_successful_run_merges_subgraphs(self):
+        sub = RuleSubagent()
+        out = Supervisor(self.ws, sub, sub, sub).run(Requirement("t", "g", "a"))
+        graph = self.ws.get("graph/0001")
+        self.assertEqual(graph.payload["flows"], 3)
+        self.assertIn("合并 3 条流", graph.payload["summary"])
+        self.assertEqual(len(graph.payload["order"]), 3)
+        self.assertIn("graph", out.detail)
+
+    def test_merge_failure_leaves_graph_fail_artifact(self):
+        class BadGraph(RuleSubagent):
+            def run(self, role, task):
+                out = super().run(role, task)
+                if role == EXECUTOR and task["module"]["id"] == "m2":
+                    out["subgraph"]["steps"][0]["reads"] = ["ghost"]
+                return out
+
+        sub = BadGraph()
+        out = Supervisor(self.ws, sub, sub, sub).run(Requirement("t", "g", "a"))
+        self.assertEqual(out.status, "abandoned")
+        self.assertIn("ghost", out.detail["merge_error"])
+        self.assertTrue(self.ws.get("graph-fail/0001"))
+
+    def test_provenance_names_the_producing_agent(self):
+        # dataclass 的 name 默认值写在 __init__ 里，子类改类属性不生效
+        sub = RuleSubagent(name="agent-7")
+        Supervisor(self.ws, sub, sub, sub).run(Requirement("t", "g", "a"))
+        prov = self.ws.get("graph/0001").payload["provenance"]
+        for agents in prov.values():
+            self.assertEqual(agents, ["agent-7"])
+
+
 class TestVerdict(unittest.TestCase):
     def test_describe_without_breaks(self):
         self.assertIn("未找到反例", Verdict("m1", False).describe())

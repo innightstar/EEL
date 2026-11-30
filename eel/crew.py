@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .subgraph import MergeError, Subgraph, merge
 from .workspace import Artifact, Workspace
 
 SUPERVISOR = "supervisor"
@@ -144,6 +145,7 @@ class Supervisor:
                                producer=DECOMPOSER, inputs=[req_art.ref])
 
         outcome = Outcome(req.task_class, "done", modules=len(modules))
+        subgraphs: list[Subgraph] = []
         for module in modules:
             # 3) 执行：拉起的这一层只看【子模块声明 + 上游产物】，
             #    不继承别的执行者的上下文——这是上下文控制的关键
@@ -163,10 +165,28 @@ class Supervisor:
                     break
                 continue
 
+            # 执行层必须交回**自己的子图**。没有子图 = 这次执行学不到东西，
+            # 流元模型会缺一块——所以直接判失败，而不是"先记下、以后补"。
+            raw_sub = produced.get("subgraph")
+            if not raw_sub:
+                self.ws.put("run", module.id,
+                            {"ok": False,
+                             "why": "执行层没有交回子图，流元模型会缺一块"},
+                            producer=EXECUTOR,
+                            inputs=[plan_art.ref, *module.inputs])
+                outcome.status = "failed"
+                outcome.blocked.append(module.id)
+                outcome.detail["missing_subgraph"] = module.id
+                if self.stop_on_block:
+                    break
+                continue
+
             run_art = self.ws.put("run", module.id,
-                                  {"ok": True, "result": produced.get("result") or {}},
+                                  {"ok": True, "result": produced.get("result") or {},
+                                   "subgraph": raw_sub},
                                   producer=EXECUTOR,
                                   inputs=[plan_art.ref, *module.inputs])
+            subgraphs.append(Subgraph.from_dict(raw_sub))
             outcome.executed += 1
 
             # 4) 校验：对抗式，产出具体反例
@@ -196,6 +216,30 @@ class Supervisor:
                     break
 
         outcome.detail["workspace"] = self.ws.describe()
+        outcome.detail["subgraphs"] = len(subgraphs)
+
+        # 合并子图 → 全局流元模型。合不成立就如实记录并降级，
+        # 不能"看起来成功"却留下一张拼不起来的图。
+        if subgraphs:
+            route_id = f"route.{req.task_class}"
+            try:
+                assets, report = merge(subgraphs, route_id=route_id,
+                                       task_class=req.task_class,
+                                       order_hint=[m.id for m in modules])
+            except MergeError as exc:
+                self.ws.put("graph-fail", req_name, {"error": str(exc)},
+                            producer=SUPERVISOR, inputs=[plan_art.ref])
+                outcome.status = "abandoned"
+                outcome.detail["merge_error"] = str(exc)
+            else:
+                self.ws.put("graph", req_name,
+                            {"route": route_id,
+                             "flows": len(assets.assets) - 1,
+                             "order": report.order,
+                             "provenance": report.provenance,
+                             "summary": report.describe()},
+                            producer=SUPERVISOR, inputs=[plan_art.ref])
+                outcome.detail["graph"] = report.describe()
         return outcome
 
 
@@ -227,11 +271,30 @@ class RuleSubagent:
         if role == EXECUTOR:
             module = task.get("module") or {}
             context = task.get("context") or {}
+            mid = module.get("id")
             # 只依据声明拿到的上下文做事，不假设别的东西存在
-            if module.get("id") == "m2" and not context.get("run/m1"):
+            if mid == "m2" and not context.get("run/m1"):
                 return {"ok": False, "why": "缺少 m1 产物"}
-            return {"ok": True, "result": {"module": module.get("id"),
-                                           "saw": sorted(context)}}
+            # 替身只用**结构性**工具名——框架里不该出现具体领域工具
+            plans = {
+                "m1": {"inputs": [], "outputs": ["raw"],
+                       "steps": [{"id": "read", "tool": "read_input",
+                                  "reads": ["workdir"], "writes": ["raw"],
+                                  "claim": "没有源数据就没有后续"}]},
+                "m2": {"inputs": ["raw"], "outputs": ["summary"],
+                       "steps": [{"id": "transform", "tool": "transform",
+                                  "reads": ["raw"], "writes": ["summary"],
+                                  "claim": "中间结果是交付物的一部分"}]},
+                "m3": {"inputs": ["summary"], "outputs": ["report"],
+                       "steps": [{"id": "write", "tool": "write_output",
+                                  "reads": ["summary"], "writes": ["report"],
+                                  "claim": "没有产物就不算交付"}]},
+            }
+            plan = plans.get(mid, {"inputs": [], "outputs": [],
+                                   "steps": []})
+            return {"ok": True,
+                    "result": {"module": mid, "saw": sorted(context)},
+                    "subgraph": {"agent": self.name, "module": mid, **plan}}
 
         if role == VERIFIER:
             module = task.get("module") or {}
