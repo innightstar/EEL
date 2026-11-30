@@ -105,6 +105,37 @@ class TestBrief(unittest.TestCase):
         self.assertIn("不可逆", build("t", 1.0, options=[o]).to_text(rich=True))
 
 
+    def test_no_silent_truncation(self):
+        """默认不截断任何条目——截断会**悄悄改变事实**。"""
+        brief = build("t", 0.5, gaps=[f"g{i}" for i in range(8)],
+                      area_by_asset={f"a{i}": 100 - i for i in range(8)})
+        text = brief.to_text()
+        for i in range(8):
+            self.assertIn(f"g{i}", text)
+            self.assertIn(f"a{i}", text)
+        self.assertNotIn("未显示", text)
+
+    def test_explicit_limit_reports_omissions(self):
+        """真要控制体积时，必须自报"另有 N 条未显示"。"""
+        brief = build("t", 0.5, gaps=[f"g{i}" for i in range(8)])
+        text = brief.to_text(limit=3)
+        self.assertIn("另有 5 条未显示", text)
+        self.assertNotIn("g7", text)
+
+    def test_hotspots_are_not_capped_at_source(self):
+        """`hotspots()` 曾经默认只取前 3 个——那是源头失真，第 4 个可能是关键。"""
+        from eel.brief import hotspots
+
+        ranked = hotspots({f"a{i}": 100 - i for i in range(10)})
+        self.assertEqual(len(ranked), 10)
+
+    def test_full_rationale_is_kept(self):
+        """选项描述曾被截到 40/60 字，判别信息常在尾部。"""
+        long = "合并「加载」与「校验」两步，" + "并保留区域字段的原始顺序，" * 6
+        text = build("t", 1.0, options=[Option("c1", long)]).to_text()
+        self.assertIn(long, text)
+
+
 class TestRuleFeedback(unittest.TestCase):
     def setUp(self):
         self.agent = RuleFeedback()

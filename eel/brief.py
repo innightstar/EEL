@@ -59,11 +59,14 @@ class Brief:
     options: list[Option] = field(default_factory=list)
     budget: dict[str, Any] = field(default_factory=dict)
 
-    def to_text(self, rich: bool = True) -> str:
+    def to_text(self, rich: bool = True, limit: int | None = None) -> str:
         """给 Agent 读的形态。
 
         `rich=True` 渲染每个选项的元信息（默认）——那是决策的原材料；
         `rich=False` 是旧的极简形态，保留下来做对照实验。
+
+        默认**不截断**任何条目。`limit` 只能用来控制体积，且被截断时会显式
+        写出"另有 N 条未显示"——截断可以发生，但不许无声发生。
         """
         lines = [
             f"任务：{self.task}",
@@ -71,17 +74,22 @@ class Brief:
             f"成本：均面积 {self.area:.1f}，{self.steps} 步",
             f"路线：{' -> '.join(self.route) or '（空）'}",
         ]
+        def show(title: str, items: list[str]) -> None:
+            """渲染一组条目。截断只发生在显式 limit 下，且必须自报。"""
+            if not items:
+                return
+            lines.append(f"{title}：")
+            shown = items if limit is None else items[:limit]
+            lines.extend(f"  - {item}" for item in shown)
+            if limit is not None and len(items) > limit:
+                lines.append(f"  （另有 {len(items) - limit} 条未显示）")
+
         if self.golden_gaps:
-            lines.append("与基准的差异：")
-            lines += [f"  - {gap}" for gap in self.golden_gaps[:3]]
+            show("与基准的差异", self.golden_gaps)
         else:
             lines.append("与基准的差异：无（可交付）")
-        if self.hotspots:
-            lines.append("成本热点：")
-            lines += [f"  - {h['asset']} 占 {h['share']:.0%}" for h in self.hotspots[:3]]
-        if self.recent_rejects:
-            lines.append("最近被拒：")
-            lines += [f"  - {r['id']}：{r['why']}" for r in self.recent_rejects[:3]]
+        show("成本热点", [f"{h['asset']} 占 {h['share']:.0%}" for h in self.hotspots])
+        show("最近被拒", [f"{r['id']}：{r['why']}" for r in self.recent_rejects])
         if self.options:
             lines.append("可选项：")
             for o in self.options:
@@ -126,9 +134,17 @@ class Brief:
         )
 
 
-def hotspots(area_by_asset: dict[str, int], top: int = 3) -> list[dict[str, Any]]:
+def hotspots(area_by_asset: dict[str, int], top: int | None = None) -> list[dict[str, Any]]:
+    """按面积占比排序。
+
+    **默认不截断。** 截到前 3 个是"前序处理"——它会悄悄改变事实：
+    第 4 个资产可能才是某条选项真正触及的那个。要控制体积请用渲染端的
+    显式 `limit`，它会把"省略了几条"写出来。
+    """
     total = sum(area_by_asset.values()) or 1
-    ranked = sorted(area_by_asset.items(), key=lambda kv: -kv[1])[:top]
+    ranked = sorted(area_by_asset.items(), key=lambda kv: -kv[1])
+    if top is not None:
+        ranked = ranked[:top]
     return [{"asset": k, "share": v / total} for k, v in ranked]
 
 

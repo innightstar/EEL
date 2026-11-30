@@ -91,7 +91,7 @@ def options_for(assets, area_by_asset: dict[str, float]) -> list[Option]:
         saved_area = sum(area_by_asset.get(c, 0.0) for c in merged_away)
         share = saved_area / total_area if total_area else 0.0
         opts.append(Option(
-            f"compress-{i}", cand.rationale[:60],
+            f"compress-{i}", cand.rationale,
             assets=merged_away,
             steps_before=steps, steps_after=after,
             delta_area=-saved_area, delta_quality=0.0,
