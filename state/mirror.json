@@ -103,6 +103,57 @@
         "valid"
       ]
     },
+    "flow.merged-csv_load-d6299ed5-merged-data_validate-ea8fdbac-merged-load-products-join": {
+      "args": {
+        "of": [
+          {
+            "args": {},
+            "tool": "csv_load"
+          },
+          {
+            "args": {
+              "of": [
+                {
+                  "args": {},
+                  "tool": "data_validate"
+                },
+                {
+                  "args": {
+                    "of": [
+                      {
+                        "args": {},
+                        "tool": "load_products"
+                      },
+                      {
+                        "args": {},
+                        "tool": "join_enrich"
+                      }
+                    ]
+                  },
+                  "tool": "compose"
+                }
+              ]
+            },
+            "tool": "compose"
+          }
+        ]
+      },
+      "children": [],
+      "claim": "当 flow.csv_load-d6299ed5 与 flow.merged-data_validate-ea8fdbac-merged-load-products-join 必然相邻且后者消费前者的输出时，并成一个决策点不损失信息（说法已落在泛用知识层）",
+      "expects": [],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "workdir"
+      ],
+      "tool": "compose",
+      "writes": [
+        "dropped",
+        "products",
+        "raw",
+        "rows",
+        "valid"
+      ]
+    },
     "flow.merged-data_validate-ea8fdbac-merged-load-products-join": {
       "args": {
         "of": [
@@ -245,6 +296,18 @@
       "tool": null,
       "writes": []
     },
+    "knowledge.flow.csv_load-d6299ed5": {
+      "args": {},
+      "children": [],
+      "claim": "在 （未跨类验证） 类任务上：当 无需额外前提 成立时，执行 flow.csv_load-d6299ed5 可达成 (raw exists)",
+      "expects": [
+        "raw exists"
+      ],
+      "kind": "AssetKind.KNOWLEDGE",
+      "reads": [],
+      "tool": null,
+      "writes": []
+    },
     "knowledge.flow.data_validate-ea8fdbac": {
       "args": {},
       "children": [],
@@ -252,6 +315,16 @@
       "expects": [
         "valid is_true"
       ],
+      "kind": "AssetKind.KNOWLEDGE",
+      "reads": [],
+      "tool": null,
+      "writes": []
+    },
+    "knowledge.flow.merged-data_validate-ea8fdbac-merged-load-products-join": {
+      "args": {},
+      "children": [],
+      "claim": "在 （未跨类验证） 类任务上：当 无需额外前提 成立时，执行 flow.merged-data_validate-ea8fdbac-merged-load-products-join 可达成 （无后置条件）",
+      "expects": [],
       "kind": "AssetKind.KNOWLEDGE",
       "reads": [],
       "tool": null,
@@ -270,8 +343,7 @@
     "route.xlsx-report": {
       "args": {},
       "children": [
-        "flow.csv_load-d6299ed5",
-        "flow.merged-data_validate-ea8fdbac-merged-load-products-join",
+        "flow.merged-csv_load-d6299ed5-merged-data_validate-ea8fdbac-merged-load-products-join",
         "flow.pivot-b426d528",
         "flow.big.agg-category",
         "flow.big.write-pro",
