@@ -33,7 +33,9 @@ from pathlib import Path
 from typing import Any
 
 import assertlang
+from .escape import Watch
 from .isolation import Sandbox, create as create_sandbox
+from .regress import archive_model
 from .runner import Runner, RunResult
 from .task import contract_from_task
 
@@ -136,14 +138,40 @@ class Outcome:
 
 
 STATUS = {True: "done", False: "failed"}
+ARCHIVED = "archived"       # 第五态：用户主动结束，但这次执行仍算训练材料
+
+
+def _archive(spec, sandbox, assets, archive_dir, reason: str,
+             trace_path=None) -> dict:
+    """归档并跑任务回归训练。没有 trace 时也留记录（说明"这次没执行"）。"""
+    base = Path(archive_dir) if archive_dir else (
+        Path(sandbox.root) / "archive" if sandbox is not None
+        else Path("runs") / "archive")
+    if trace_path is None:
+        record = {"task_id": spec.id, "task_class": spec.task_class,
+                  "steps_ok": 0, "steps_bad": 0, "bad": [],
+                  "provenance": "archive-regression", "candidate": None,
+                  "merge": "", "error": "没有 trace（任务在开始前就被中止）",
+                  "reason": reason}
+        path = base / f"{spec.id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        import json
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8")
+        record["path"] = str(path)
+        return record
+    return archive_model(trace_path, assets, task_id=spec.id,
+                         task_class=spec.task_class, out_dir=base)
 
 
 def run(raw: dict[str, Any], assets, toolbox, *,
         sandbox_root: Path | str | None = None, attempt: int = 0,
-        runner_cls=Runner) -> Outcome:
-    """唯一入口：校验 → 沙箱 → 执行 → 四态映射。
+        runner_cls=Runner, watch: Watch | None = None,
+        archive_dir: Path | str | None = None) -> Outcome:
+    """唯一入口：校验 → 沙箱 →（检查逃生）→ 执行 →（检查逃生）→ 四态/归档。
 
-    拒绝发生在**执行之前**：任务定义不合法时不会留下任何产物。
+    逃生出口在**可打断点**检查：任务开始前、任务结束后。
+    真正的"跑到一半打断"需要 Runner 内部钩子，当前不做（见 escape.py 的说明）。
     """
     try:
         spec, sandbox = parse(raw, sandbox_root=sandbox_root, attempt=attempt)
@@ -151,11 +179,31 @@ def run(raw: dict[str, Any], assets, toolbox, *,
         return Outcome(task_id=str(raw.get("id") or "?"), status="refused",
                        detail={"reason": str(exc)})
 
+    # ---- 可打断点 1：还没开始就喊停 ----
+    early = watch.check() if watch is not None else None
+    if early is not None:
+        record = _archive(spec, sandbox, assets, archive_dir, early.reason)
+        return Outcome(task_id=spec.id, status=ARCHIVED,
+                       detail={"escape": early.describe(),
+                               "regression": record})
+
     task = spec.to_task()
     if sandbox is not None:
         task["state"] = sandbox.guard(task["state"])
 
     result: RunResult = runner_cls(assets, toolbox).run(task, max_steps=spec.max_steps)
+
+    # ---- 可打断点 2：跑完了但用户要归档 ----
+    late = watch.check() if watch is not None else None
+    if late is not None:
+        record = _archive(spec, sandbox, assets, archive_dir, late.reason,
+                          trace_path=getattr(result, "trace_path", None))
+        return Outcome(task_id=spec.id, status=ARCHIVED, steps=result.steps,
+                       area=result.area, success=bool(result.success),
+                       detail={"escape": late.describe(),
+                               "regression": record,
+                               "would_be": STATUS[bool(result.success)]})
+
     status = STATUS[bool(result.success)]
     return Outcome(task_id=spec.id, status=status, steps=result.steps,
                    area=result.area, success=bool(result.success),
