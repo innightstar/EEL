@@ -60,7 +60,10 @@ class TaskSpec:
         """转成 `Runner` 认识的形状。"""
         task = {"id": self.id, "task_class": self.task_class,
                 "done": self.done,
-                "state": {"phase": self.task_class, "workdir": str(self.workdir)}}
+                # 必须是绝对路径：相对路径会被 sandbox.guard 再解析一次，
+                # 拼成 <sandbox>/<相对路径>/... 这种双份路径
+                "state": {"phase": self.task_class,
+                          "workdir": str(Path(self.workdir).resolve())}}
         if self.acceptance:
             task["acceptance"] = self.acceptance
         return task

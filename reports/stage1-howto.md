@@ -15,7 +15,29 @@
 也就是说：**EEL 现在是"在这台机器上跑的一批脚本"，不是 DSH 里的一个 agent/skill。**
 所谓"单独起会话执行任务"，目前等价于**在一个新会话里让我执行一条命令**。
 
-## 二、启动方式
+## 二、两个入口，一份实现
+
+| 入口 | 形态 | 谁用 |
+|---|---|---|
+| `scripts/run_stage1.py` | 命令行 | 人 |
+| `eel/softentry.py` + `skills/eel/SKILL.md` | **skill / 意图** | agent |
+
+两者都落到 `eel/stage.py`，**不存在两套逻辑**。
+
+软入口接受一句话：
+
+```python
+from eel.softentry import handle
+plan = handle({"intent": "把剩下的任务跑完", "limit": 4,
+               "toolbox_factory": skill_toolbox})
+plan.summary    # 一句话结论
+plan.to_dict()  # 结构化数据，可继续推理
+```
+
+意图解析是**确定性**的：先精确别名，再关键词回退（状态/报告/归档/跑），
+都不中就报错并列可用值——**不猜**。
+
+## 三、启动方式
 
 ```bash
 # 1) 生成任务包（已有 6 个：干净 / 脏行 / 重复键 × 2）
@@ -31,7 +53,7 @@ python scripts/run_stage1.py --tasks tasks/stage1.jsonl --resume
 python scripts/run_stage1.py --tasks tasks/stage1.jsonl --limit 2
 ```
 
-## 三、实测（6 个任务）
+## 四、实测（6 个任务）
 
 ```
 [1/6] rpt-clean-00  done  steps=5 area=646 0.26s
@@ -46,7 +68,7 @@ python scripts/run_stage1.py --tasks tasks/stage1.jsonl --limit 2
 
 续跑实测：`--resume` → "跳过已完成的 6 个"，不重跑。
 
-## 四、每个任务实际经过什么
+## 五、每个任务实际经过什么
 
 ```
 任务定义（id / task_class / done / state.workdir）
@@ -57,7 +79,7 @@ python scripts/run_stage1.py --tasks tasks/stage1.jsonl --limit 2
   ↓ 失败入库               runs/stage1/failures.jsonl
 ```
 
-## 五、留下的痕迹
+## 六、留下的痕迹
 
 | 位置 | 内容 |
 |---|---|
@@ -66,7 +88,7 @@ python scripts/run_stage1.py --tasks tasks/stage1.jsonl --limit 2
 | `runs/stage1/<task>/a000/` | 每个任务的独立沙箱与产物 |
 | `runs/stage1/failures.jsonl` | 失败样本（原因/步数/面积/trace） |
 
-## 六、现在还缺的
+## 七、现在还缺的
 
 1. **只有 report 一族**。chart / pro 需要各自的工具链与基准，pro 还要先过计划提案。
 2. **任务包是生成的，不是真实任务**。真实任务的输入来自用户，这里只是三种数据形态。
