@@ -89,12 +89,15 @@ class TestParse(unittest.TestCase):
         self.assertIsNotNone(sandbox)
         self.assertEqual(spec.workdir.resolve(), sandbox.workdir.resolve())
 
-    def test_workdir_is_ignored_when_sandbox_root_given(self):
-        """给了 sandbox_root 就由入口建目录，任务里的 workdir 不参与。"""
+    def test_sandbox_replaces_workdir_but_seeds_inputs(self):
+        """给了 sandbox_root：任务在沙箱里跑，但输入要拷进去。"""
+        (self.tmp / "sales.csv").write_text("a,b\n1,2\n", encoding="utf-8")
         spec, sandbox = parse(self._raw(state={"workdir": str(self.tmp)}),
                               sandbox_root=self.tmp / "boxes")
         self.assertEqual(spec.workdir.resolve(), sandbox.workdir.resolve())
-        self.assertIn("ignored_workdir", spec.meta)
+        self.assertTrue((sandbox.workdir / "sales.csv").exists(),
+                        "任务自带的输入必须被种子化进沙箱")
+        self.assertIn("seeded", spec.meta["sandbox_source"])
 
 
 class TestRun(unittest.TestCase):

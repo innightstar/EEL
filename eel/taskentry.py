@@ -110,17 +110,44 @@ def parse(raw: dict[str, Any], *, sandbox_root: Path | str | None = None,
     else:
         sandbox = create_sandbox(sandbox_root, task_id, attempt=attempt)
         workdir = sandbox.workdir
+        # 隔离不等于无视输入：任务自带的输入要**拷进**沙箱，任务在沙箱里跑。
+        # 只拷文件不拷目录树之外的东西，且不跟随符号链接。
         if workdir_raw:
             given = Path(workdir_raw).expanduser().resolve()
-            if given != workdir.resolve():
-                ignored = str(given)
+            if given != workdir.resolve() and given.is_dir():
+                import shutil
+
+                base = workdir.resolve()
+                # 护栏：沙箱根可能就在输入目录里（/tasks/x 与 /tasks/x/boxes），
+                # 那样会把沙箱自己拷进自己，直接递归爆掉。
+                skip = {base, Path(sandbox_root).resolve()}
+                seeded: list[str] = []
+                for src in given.iterdir():
+                    try:
+                        resolved = src.resolve()
+                    except OSError:
+                        continue
+                    if resolved in skip or resolved in base.parents:
+                        continue
+                    try:
+                        if src.is_file():
+                            shutil.copy2(src, base / src.name)
+                            seeded.append(src.name)
+                        elif src.is_dir() and not any(
+                                resolved in base.parents for _ in (0,)):
+                            shutil.copytree(src, base / src.name,
+                                            dirs_exist_ok=True)
+                            seeded.append(src.name + "/")
+                    except OSError:
+                        continue
+                ignored = f"seeded:{','.join(sorted(seeded))}"
 
     contract = contract_from_task(raw) or None
     return TaskSpec(id=task_id, task_class=task_class, done=raw["done"],
                     workdir=workdir, intent=str(raw.get("intent") or ""),
                     max_steps=int(raw.get("max_steps") or 12),
                     acceptance=dict(raw.get("acceptance") or {}),
-                    meta={"contract": contract, "ignored_workdir": ignored}
+                    meta={"contract": contract, "sandbox_source": ignored}
                     if (contract or ignored) else {}), sandbox
 
 

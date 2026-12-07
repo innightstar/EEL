@@ -1,0 +1,6 @@
+region,product,qty,price
+east,a,2,10
+east,b,,30
+west,a,x,10
+west,b,4,5
+north,c,3,7

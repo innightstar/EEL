@@ -1,0 +1,6 @@
+{"task_id": "rpt-clean-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.26, "watchdog": "", "reason": ""}
+{"task_id": "rpt-clean-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.01, "watchdog": "", "reason": ""}
+{"task_id": "rpt-dirty-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.03, "watchdog": "", "reason": ""}
+{"task_id": "rpt-dirty-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.02, "watchdog": "", "reason": ""}
+{"task_id": "rpt-dupes-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 623, "seconds": 0.03, "watchdog": "", "reason": ""}
+{"task_id": "rpt-dupes-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 623, "seconds": 0.01, "watchdog": "", "reason": ""}
