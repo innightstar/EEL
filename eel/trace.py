@@ -93,6 +93,9 @@ class TraceRecord:
     # 由 Tracer 统一填写，故放在末尾（dataclass 要求默认值字段在后）
     trace_id: str = ""
 
+    # 单步耗时（毫秒）。超时判定靠它，不能只看总时长。
+    duration_ms: int = 0
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 

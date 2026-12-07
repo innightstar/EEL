@@ -1,0 +1,26 @@
+{
+  "_comment": "每个既定步骤的默认超时（秒）。模型可以请求覆盖，但会被钳到 [min_s, max_s] 并记录理由。",
+  "default_s": 60,
+  "min_s": 1,
+  "max_s": 1800,
+  "tools": {
+    "csv_load": 30,
+    "data_validate": 30,
+    "pivot": 60,
+    "xlsx_write": 60,
+    "xlsx_verify": 30,
+    "chart_write": 60,
+    "chart_verify": 30,
+    "pandas_report": 120,
+    "stdlib_aggregate": 60,
+    "sql_report": 60,
+    "chains_write": 60,
+    "clean_csv": 30,
+    "rank_top": 30,
+    "rank_write": 60,
+    "load-products": 30,
+    "join": 60,
+    "agg-category": 60,
+    "write-pro": 60
+  }
+}

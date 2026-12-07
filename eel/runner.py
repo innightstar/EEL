@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .timeout import Policy as _TimeoutPolicy, StepTimer, requests_from
 from .cost import (
     BASE_PER_STEP,
     context_tokens,
@@ -125,6 +126,7 @@ class Runner:
         asset_set_commit: str = "dev",
         evaluator_version: str = "ev-1",
         watchdog: Any | None = None,
+        timeout_policy: Any | None = None,
     ) -> None:
         self.assets = assets
         self.toolbox = toolbox
@@ -135,6 +137,8 @@ class Runner:
         self.evaluator_version = evaluator_version
         # 活性保证：不打断的任务必须能自己结束（见 watchdog.py）
         self.watchdog = watchdog
+        # 单步超时策略；None 时在执行时按 specs/timeouts.json 加载
+        self.timeout_policy = timeout_policy
 
     # ------------------------------------------------------------------
 
@@ -173,8 +177,19 @@ class Runner:
         def _done(s: dict[str, Any]) -> bool:
             return task_done(s, _done_expr)
 
+        # 单步超时：每个既定步骤一个默认值；模型可请求覆盖，但有上下界
+        timeout_policy = self.timeout_policy or _TimeoutPolicy.load()
+        timeout_requests = requests_from(task)
+        timer = StepTimer()
+
+        def _step_budget(asset_id: str, tool: str) -> tuple[float, str]:
+            req = timeout_requests.get(asset_id) or {}
+            return timeout_policy.resolve(tool, req.get("seconds"),
+                                          req.get("reason", ""))
+
         # 看门狗：卡住就停，并把原因带进终局。`stop` 一旦有值，两个循环都退出。
         stop: Any | None = None
+        timeout_hits: list[str] = []
         if self.watchdog is not None:
             self.watchdog.start()
 
@@ -202,6 +217,10 @@ class Runner:
                     break
                 if asset.action is None:
                     continue
+                # 委派分支不经过计时器，但 emit 会引用这两个变量
+                timeout_note = ""
+                step_seconds = 0.0
+                step_timed_out = False
                 # 流也可以有入口条件：不满足就**跳过**（不是失败）。
                 # 这让一条路线能带条件分支，例如「只有 cause==test_file_bug 才修测试」。
                 # 以前入口条件只用来选路线，流级别等于没用上。
@@ -258,7 +277,20 @@ class Runner:
                     # 这一步看到的上下文 = 指令 + 累积历史
                     ctx = instruction_tokens(asset) + history
                     area += ctx
+                    budget_s, timeout_note = _step_budget(asset.id,
+                                                         asset.action.tool)
+                    timer.start(asset.id, budget_s)
                     outcome = self.toolbox.call(asset.action, state)
+                    step_seconds = timer.elapsed()
+                    if timer.exceeded():
+                        # 事后判定：线程无法被强制打断，跑完才发现超了。
+                        # 注意：**副作用不回滚**——产物可能已经写出来了。
+                        # 但这次执行仍判失败：否则超时形同虚设。
+                        step_timed_out = True
+                        timeout_hits.append(asset.id)
+                        outcome = type(outcome)(False,
+                                                f"超时 {step_seconds:.2f}s > "
+                                                f"预算 {budget_s:g}s")
                     history += max(0, context_tokens(state) - state_before)
                     steps += 1
                     outcome_ok = outcome.ok
@@ -286,8 +318,11 @@ class Runner:
                     after={k: state.get(k) for k in asset.writes},
                     outcome=bool(outcome_ok),
                     postcondition_ok=pc_ok if asset.expects else None,
-                    postcondition_detail=pc_fail,
+                    postcondition_detail={**pc_fail,
+                                          **({"_timeout": timeout_note}
+                                             if timeout_note else {})},
                     context_tokens=ctx,
+                    duration_ms=int(step_seconds * 1000),
                 )
                 seq += 1
                 if not outcome_ok or not pc_ok:
@@ -427,6 +462,19 @@ class Runner:
             evaluator_version=self.evaluator_version,
             done_expr=_done_expr,
         )
+        if timeout_hits and evaluated.success:
+            # 有步骤超时就算"做完了也不能算过"——预算的意义就在于此
+            channels = dict(getattr(evaluated, "channels", {}) or {})
+            channels["step_timeout"] = {"steps": timeout_hits}
+            evaluated = evaluated.__class__(
+                success=False,
+                confidence=getattr(evaluated, "confidence", None),
+                steps=getattr(evaluated, "steps", steps),
+                channels=channels,
+                weights_used=getattr(evaluated, "weights_used", {}),
+                evaluator_version=getattr(evaluated, "evaluator_version", ""),
+            )
+
         # 看门狗停下的任务：即使还没到 done，也必须有明确终局与原因。
         # 没做完而被预算截断 → abandoned，而不是留在"未完成"这种模糊状态。
         if stop is not None and not evaluated.success:
@@ -489,6 +537,7 @@ class Runner:
         postcondition_ok: bool | None = None,
         postcondition_detail: dict[str, Any] | None = None,
         context_tokens: int = 0,
+        duration_ms: int = 0,
     ) -> TraceRecord:
         return tracer.emit(
             TraceRecord(
@@ -510,6 +559,7 @@ class Runner:
                 postcondition_ok=postcondition_ok,
                 postcondition_detail=dict(postcondition_detail or {}),
                 context_tokens=context_tokens,
+                duration_ms=int(duration_ms or 0),
                 outcome="ok" if outcome else "fail",
                 confidence=None,
                 confidence_source=None,
