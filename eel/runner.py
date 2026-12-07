@@ -124,6 +124,7 @@ class Runner:
         model_version: str = "fake-1",
         asset_set_commit: str = "dev",
         evaluator_version: str = "ev-1",
+        watchdog: Any | None = None,
     ) -> None:
         self.assets = assets
         self.toolbox = toolbox
@@ -132,6 +133,8 @@ class Runner:
         self.model_version = model_version
         self.asset_set_commit = asset_set_commit
         self.evaluator_version = evaluator_version
+        # 活性保证：不打断的任务必须能自己结束（见 watchdog.py）
+        self.watchdog = watchdog
 
     # ------------------------------------------------------------------
 
@@ -170,6 +173,18 @@ class Runner:
         def _done(s: dict[str, Any]) -> bool:
             return task_done(s, _done_expr)
 
+        # 看门狗：卡住就停，并把原因带进终局。`stop` 一旦有值，两个循环都退出。
+        stop: Any | None = None
+        if self.watchdog is not None:
+            self.watchdog.start()
+
+        def _check_budget() -> bool:
+            nonlocal stop
+            if self.watchdog is None or stop is not None:
+                return stop is not None
+            stop = self.watchdog.check(state, steps, area)
+            return stop is not None
+
 
         # ---- 第 1 级：进路判定 ----
         matched = self.assets.candidate_routes(
@@ -183,6 +198,8 @@ class Runner:
             basis = route_asset.entry_basis(state)
             used.append(route)
             for asset in self.assets.traverse(route, disabled):
+                if _check_budget():
+                    break
                 if asset.action is None:
                     continue
                 # 流也可以有入口条件：不满足就**跳过**（不是失败）。
@@ -365,6 +382,8 @@ class Runner:
         explore_steps = 0
         if not _done(state):
             while steps < max_steps and not _done(state):
+                if _check_budget():
+                    break
                 tool = self.agent.next_tool(state, rng)
                 state_before = context_tokens(state)
                 # 探索不知道自己要读什么，保守按全量状态计入——否则会得出
@@ -408,6 +427,29 @@ class Runner:
             evaluator_version=self.evaluator_version,
             done_expr=_done_expr,
         )
+        # 看门狗停下的任务：即使还没到 done，也必须有明确终局与原因。
+        # 没做完而被预算截断 → abandoned，而不是留在"未完成"这种模糊状态。
+        if stop is not None and not evaluated.success:
+            stop_detail = getattr(stop, "describe", lambda: str(stop))()
+            tracer.emit(TraceRecord(
+                task_id=task_id, seq=seq, asset_id="",
+                outcome="abandoned", postcondition_ok=None,
+                postcondition_detail={"watchdog": stop_detail},
+                model_version=self.model_version,
+                asset_set_commit=self.asset_set_commit,
+                evaluator_version=self.evaluator_version,
+            ))
+            # Outcome 没有 reason 字段：把原因放进 channels，别硬塞属性
+            channels = dict(getattr(evaluated, "channels", {}) or {})
+            channels["watchdog"] = {"reason": stop_detail}
+            evaluated = evaluated.__class__(
+                success=False,
+                confidence=getattr(evaluated, "confidence", None),
+                steps=getattr(evaluated, "steps", steps),
+                channels=channels,
+                weights_used=getattr(evaluated, "weights_used", {}),
+                evaluator_version=getattr(evaluated, "evaluator_version", ""),
+            )
         return RunResult(
             task_id=task_id,
             success=evaluated.success,

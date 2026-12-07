@@ -36,6 +36,7 @@ import assertlang
 from .escape import Watch
 from .isolation import Sandbox, create as create_sandbox
 from .regress import archive_model
+from .watchdog import Budget, Watchdog, record_failure
 from .runner import Runner, RunResult
 from .task import contract_from_task
 
@@ -167,7 +168,9 @@ def _archive(spec, sandbox, assets, archive_dir, reason: str,
 def run(raw: dict[str, Any], assets, toolbox, *,
         sandbox_root: Path | str | None = None, attempt: int = 0,
         runner_cls=Runner, watch: Watch | None = None,
-        archive_dir: Path | str | None = None) -> Outcome:
+        archive_dir: Path | str | None = None,
+        budget: Budget | None = None,
+        failure_log: Path | str | None = None) -> Outcome:
     """唯一入口：校验 → 沙箱 →（检查逃生）→ 执行 →（检查逃生）→ 四态/归档。
 
     逃生出口在**可打断点**检查：任务开始前、任务结束后。
@@ -191,7 +194,14 @@ def run(raw: dict[str, Any], assets, toolbox, *,
     if sandbox is not None:
         task["state"] = sandbox.guard(task["state"])
 
-    result: RunResult = runner_cls(assets, toolbox).run(task, max_steps=spec.max_steps)
+    # 活性保证：不打断的任务必须能自己结束。看门狗按预算兜底，
+    # 卡住时记 abandoned 并落失败库（失败样本本身是产出）。
+    wd = Watchdog(budget or Budget(max_steps=spec.max_steps)).start()
+    try:
+        runner = runner_cls(assets, toolbox, watchdog=wd)
+    except TypeError:                     # 测试里的假 runner 可能不接受该参数
+        runner = runner_cls(assets, toolbox)
+    result: RunResult = runner.run(task, max_steps=spec.max_steps)
 
     # ---- 可打断点 2：跑完了但用户要归档 ----
     late = watch.check() if watch is not None else None
@@ -205,8 +215,23 @@ def run(raw: dict[str, Any], assets, toolbox, *,
                                "would_be": STATUS[bool(result.success)]})
 
     status = STATUS[bool(result.success)]
+    detail = {"outcome": getattr(result, "outcome", ""),
+              "route": getattr(result, "route", ""),
+              "workdir": str(spec.workdir)}
+
+    if wd.stops:
+        stop = wd.stops[-1]
+        status = "abandoned"
+        detail["watchdog"] = stop.describe()
+
+    if status in ("failed", "abandoned"):
+        log = Path(failure_log) if failure_log else (
+            Path(sandbox.root) / "failures.jsonl" if sandbox is not None
+            else Path("runs") / "failures.jsonl")
+        record_failure(log, task_id=spec.id, reason=detail.get("watchdog")
+                       or "task_failed", steps=result.steps, area=result.area,
+                       trace=str(getattr(result, "trace_path", "")),
+                       detail={"task_class": spec.task_class})
+
     return Outcome(task_id=spec.id, status=status, steps=result.steps,
-                   area=result.area, success=bool(result.success),
-                   detail={"outcome": getattr(result, "outcome", ""),
-                           "route": getattr(result, "route", ""),
-                           "workdir": str(spec.workdir)})
+                   area=result.area, success=bool(result.success), detail=detail)
