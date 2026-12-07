@@ -103,6 +103,34 @@
         "valid"
       ]
     },
+    "flow.merged-load-products-join": {
+      "args": {
+        "of": [
+          {
+            "args": {},
+            "tool": "load_products"
+          },
+          {
+            "args": {},
+            "tool": "join_enrich"
+          }
+        ]
+      },
+      "children": [],
+      "claim": "当 flow.big.load-products 与 flow.big.join 必然相邻且后者消费前者的输出时，并成一个决策点不损失信息（说法已落在泛用知识层）",
+      "expects": [],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "rows",
+        "workdir"
+      ],
+      "tool": "compose",
+      "writes": [
+        "dropped",
+        "products",
+        "rows"
+      ]
+    },
     "flow.pivot-b426d528": {
       "args": {},
       "children": [],
@@ -153,13 +181,36 @@
         "report"
       ]
     },
+    "knowledge.flow.big.join": {
+      "args": {},
+      "children": [],
+      "claim": "在 （未跨类验证） 类任务上：当 无需额外前提 成立时，执行 flow.big.join 可达成 (dropped exists)",
+      "expects": [
+        "dropped exists"
+      ],
+      "kind": "AssetKind.KNOWLEDGE",
+      "reads": [],
+      "tool": null,
+      "writes": []
+    },
+    "knowledge.flow.big.load-products": {
+      "args": {},
+      "children": [],
+      "claim": "在 （未跨类验证） 类任务上：当 无需额外前提 成立时，执行 flow.big.load-products 可达成 (products exists)",
+      "expects": [
+        "products exists"
+      ],
+      "kind": "AssetKind.KNOWLEDGE",
+      "reads": [],
+      "tool": null,
+      "writes": []
+    },
     "route.xlsx-report": {
       "args": {},
       "children": [
         "flow.csv_load-d6299ed5",
         "flow.data_validate-ea8fdbac",
-        "flow.big.load-products",
-        "flow.big.join",
+        "flow.merged-load-products-join",
         "flow.pivot-b426d528",
         "flow.big.agg-category",
         "flow.big.write-pro",
