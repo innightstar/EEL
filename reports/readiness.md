@@ -98,6 +98,26 @@ c244db8 state: round 1: compress-9  面积 1527→1328
 修完实测：同一路线 3094.5（原来 4057.5），降 24%——**那 24% 全是噪声**。
 这条值得记：口径的污染不只来自数据规模（C1），也来自**环境长度**。
 
+### 9. 任务级入口没有契约 —— ✅ 已补
+
+类级入口有（`entry.py` 分流 serving/training/explore），但**任务级没有**：
+每个脚本自己拼 task dict，字段错了在很深处才炸。已踩过两次——
+`KeyError: 'd'`（数据集名传错）、`assets.roots[0]` IndexError（状态为空）。
+
+`eel/task.py` 里的 `TaskContract` 其实存在，但 `Runner` 从不使用它。
+
+补了 `eel/taskentry.py`：
+
+| 步骤 | 行为 |
+|---|---|
+| `parse` | 缺字段报出**具体字段名 + 最小形态**；`done` 必须能被 `assertlang` 解析；workdir 必须存在 |
+| 模式 | 给 `sandbox_root` → 入口建目录、忽略任务里的 workdir；不给 → workdir 必填 |
+| `run` | 校验 → 沙箱 → 执行 → 四态映射；**拒绝发生在执行之前**，不留产物 |
+
+测试钉住 13 条，其中关键两条：
+- 任务定义不合法 → `refused`，且**沙箱里没有任何文件**；
+- 给了 sandbox_root 时，每个任务落在 `boxes/<id>/a00N`，互不干扰。
+
 ## 四、Go / No-Go
 
 **1 / 2 / 7 / 8 已修，可以开始 stage1。**
