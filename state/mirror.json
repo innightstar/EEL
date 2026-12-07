@@ -1,0 +1,181 @@
+{
+  "assets": {
+    "flow.big.agg-category": {
+      "args": {},
+      "children": [],
+      "claim": "品类维度是第二个汇总，必须单独算一次",
+      "expects": [
+        "by_category exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "rows"
+      ],
+      "tool": "agg_category",
+      "writes": [
+        "by_category"
+      ]
+    },
+    "flow.big.join": {
+      "args": {},
+      "children": [],
+      "claim": "没有 join 就没有品类与毛利，异常页也收不到未知产品",
+      "expects": [
+        "dropped exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "products",
+        "rows"
+      ],
+      "tool": "join_enrich",
+      "writes": [
+        "dropped",
+        "rows"
+      ]
+    },
+    "flow.big.load-products": {
+      "args": {},
+      "children": [],
+      "claim": "要做 join 必须先读产品表，否则拿不到成本与品类",
+      "expects": [
+        "products exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "workdir"
+      ],
+      "tool": "load_products",
+      "writes": [
+        "products"
+      ]
+    },
+    "flow.big.write-pro": {
+      "args": {},
+      "children": [],
+      "claim": "验收要四个 sheet 和加粗表头，简易写出满足不了",
+      "expects": [
+        "report exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "by_category",
+        "dropped",
+        "rows",
+        "summary",
+        "workdir"
+      ],
+      "tool": "write_pro",
+      "writes": [
+        "report"
+      ]
+    },
+    "flow.csv_load-d6299ed5": {
+      "args": {},
+      "children": [],
+      "claim": "报表的第一步必须把源数据读进来，否则后续只有空状态",
+      "expects": [
+        "raw exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "workdir"
+      ],
+      "tool": "csv_load",
+      "writes": [
+        "raw"
+      ]
+    },
+    "flow.data_validate-ea8fdbac": {
+      "args": {},
+      "children": [],
+      "claim": "脏数据必须在汇总前清理，否则错值会一路进报表",
+      "expects": [
+        "valid is_true"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "raw"
+      ],
+      "tool": "data_validate",
+      "writes": [
+        "rows",
+        "valid"
+      ]
+    },
+    "flow.pivot-b426d528": {
+      "args": {},
+      "children": [],
+      "claim": "汇总表按区域聚合，必须先算出聚合值再写文件",
+      "expects": [
+        "summary exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "rows"
+      ],
+      "tool": "pivot",
+      "writes": [
+        "summary"
+      ]
+    },
+    "flow.xlsx_verify-9edea215": {
+      "args": {},
+      "children": [],
+      "claim": "写文件成功不等于文件可用，必须重新打开读一次",
+      "expects": [
+        "verified is_true"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "report"
+      ],
+      "tool": "xlsx_verify",
+      "writes": [
+        "verified"
+      ]
+    },
+    "flow.xlsx_write-281a3bc1": {
+      "args": {},
+      "children": [],
+      "claim": "报表是最终交付物，两个 sheet 缺一不可",
+      "expects": [
+        "report exists"
+      ],
+      "kind": "AssetKind.FLOW",
+      "reads": [
+        "rows",
+        "summary",
+        "workdir"
+      ],
+      "tool": "xlsx_write",
+      "writes": [
+        "report"
+      ]
+    },
+    "route.xlsx-report": {
+      "args": {},
+      "children": [
+        "flow.csv_load-d6299ed5",
+        "flow.data_validate-ea8fdbac",
+        "flow.big.load-products",
+        "flow.big.join",
+        "flow.pivot-b426d528",
+        "flow.big.agg-category",
+        "flow.big.write-pro",
+        "flow.xlsx_verify-9edea215"
+      ],
+      "claim": "把 @u_8ee34d77/xlsx-data-wizard-cn 声明的 5 步拆成流，使每步可校验、可消融",
+      "expects": [
+        "verified is_true"
+      ],
+      "kind": "AssetKind.ROUTE",
+      "reads": [],
+      "tool": null,
+      "writes": []
+    }
+  },
+  "roots": [
+    "route.xlsx-report"
+  ]
+}
