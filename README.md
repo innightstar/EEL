@@ -6,11 +6,11 @@
 > **行为契约（供内部实现逐条比对）**：[CONFORMANCE.md](CONFORMANCE.md)
 > 发布与运维：[PUBLISH.md](PUBLISH.md) · 许可证：[MIT](LICENSE)
 
-## 这个仓库的两个用途
+## 这个仓库的三个用途
 
 **1. 从零复刻，与内部项目互相印证。**
 把"行为"写成可机械比对的条目，而不是靠读代码觉得差不多。见
-[CONFORMANCE.md](CONFORMANCE.md)：14 条契约，每条对应一个踩过的坑和一处可跑的
+[CONFORMANCE.md](CONFORMANCE.md)：22 条契约，每条对应一个踩过的坑和一处可跑的
 回归点。内部 EEL 可以直接拿它当差分测试清单。
 
 **2. 在外部执行长任务。**
@@ -19,11 +19,27 @@
 ```bash
 python scripts/run_long_task.py --rounds 200            # 新任务
 python scripts/run_long_task.py --rounds 200 --resume   # 断了接着跑
+python scripts/run_stage1.py --resume                   # 批量跑任务清单
 ```
 
 事实源是磁盘（`runs/long-state` git 仓 + `reports/long-task.jsonl`），不是内存。
 所以进程被强杀也只损失当前这一轮。实测：跑到第 2 轮中断，续跑从第 3 轮开始，
 一轮没重跑。
+
+**3. 以 skill 形式接入 DSH。**
+EEL 的能力不只在 Python 里——它被抽成三个技能，agent 直接说人话就能调用：
+
+| 技能 | 管什么 |
+|---|---|
+| `eel` | 总入口：路由（新任务走 task，批量走 batch）+ 状态 |
+| `eel-task` | 四层角色做一个新任务：拆解 → subagent 执行 → 校验 → 合并 |
+| `eel-batch` | 批量跑已定义任务、看进度、出报告、查失败原因 |
+
+安装一行：`python scripts/install_skills.py`（建 junction，DSH 自动发现，无需重启）。
+**协议是软的（skill 文字），强制是硬的（`python -m eel.crew_cli` 会拒绝违规）**：
+主 Agent 不许冒充执行层、空子图拒不接收、校验者不能是执行者、缺块不许合并。
+详见 [reports/dsh-skill-install.md](reports/dsh-skill-install.md)。
+
 
 EEL 最早被读作 Experience **Evaluation** Layer，但它的实质不是记忆层，是**资产进化层**。
 
