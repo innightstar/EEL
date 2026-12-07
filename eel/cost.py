@@ -15,6 +15,7 @@ token 数是**估算**（没有分词器）：CJK 按每字 1、其余按每 4 �
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -72,10 +73,26 @@ PREVIEW_CAP = 40
 HANDLE_OVERHEAD = 4
 
 
+_PATH_LIKE = re.compile(r"^(?:[A-Za-z]:[\\/]|/)")
+
+
+def _is_path(value: Any) -> bool:
+    """绝对路径是**标识符**，不是数据。
+
+    它只用来定位，模型不需要读它的字符。按长度计费会让面积随
+    "沙箱目录名多长"变化——那是与任务无关的噪声（实测把 4057.5 抬到 4159.5）。
+    """
+    return isinstance(value, str) and bool(_PATH_LIKE.match(value))
+
+
 def context_of(payload: Any) -> int:
     """一个句柄进入上下文的成本：固定开销 + 有界预览。"""
     if payload is None:
         return HANDLE_OVERHEAD
+    if _is_path(payload):
+        return HANDLE_OVERHEAD
+    # 不递归进 dict：不变量是「每个**顶层**句柄有界」。
+    # 递归会让一个嵌套很深的句柄突破上限，反而失去可预测性。
     return HANDLE_OVERHEAD + min(value_tokens(payload), PREVIEW_CAP)
 
 

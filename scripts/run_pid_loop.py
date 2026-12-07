@@ -21,6 +21,7 @@ import run_big_evolution as big  # noqa: E402
 from checks.xlsx_pro import score  # noqa: E402
 from eel.brief import Option, build as build_brief  # noqa: E402
 from eel.control import LoopController, checkpoint  # noqa: E402
+from eel.isolation import create as create_sandbox  # noqa: E402
 from eel.feedback import ModelFeedback, RuleFeedback  # noqa: E402
 from eel.intake import ACCEPT, adjudicate, record, validate_proposal  # noqa: E402
 from eel.mutate import MERGE, apply, propose as propose_mutations  # noqa: E402
@@ -29,6 +30,7 @@ from eel.store import AssetStore  # noqa: E402
 from eel.trace import read_trace  # noqa: E402
 
 STATE = ROOT / "runs" / "state"
+MEASURE_DIR = ROOT / "runs" / "measure"
 ROUNDS = 10
 
 
@@ -45,12 +47,19 @@ def per_asset_area(trace_path) -> dict[str, float]:
     return out
 
 
-def measure(assets):
+def measure(assets, attempt: int = 0):
+    """度量必须走沙箱：否则会和别的任务共用 `runs/big/<dataset>`，
+    上一轮的输入目录会被覆盖，并行时更是直接互踩。"""
     quality = area = 0.0
     notes: list[str] = []
     per: dict[str, float] = {}
     for dataset in ("clean", "messy"):
-        task = big.task_for(dataset)
+        sandbox = create_sandbox(MEASURE_DIR, dataset, attempt=attempt)
+        big.make_inputs(sandbox.workdir, dataset)
+        task = {"id": f"measure-{dataset}", "task_class": big.SPEC.task_class,
+                "done": big.SPEC.done,
+                "state": sandbox.guard({"phase": big.SPEC.task_class,
+                                        "workdir": str(sandbox.workdir)})}
         res = big.run(assets, task, 0)
         got, why = score(Path(task["state"]["workdir"]))
         quality += got

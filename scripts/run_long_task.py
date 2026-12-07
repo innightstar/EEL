@@ -28,6 +28,7 @@ from eel.control import LoopController, checkpoint  # noqa: E402
 from eel.feedback import ModelFeedback, RuleFeedback  # noqa: E402
 from eel.intake import ACCEPT, adjudicate, record, validate_proposal  # noqa: E402
 from eel.resume import Journal, load_state, resume_point  # noqa: E402
+from eel.statebackup import commit_mirror, mirror  # noqa: E402
 from eel.spec import compile_spec  # noqa: E402
 from eel.store import AssetStore  # noqa: E402
 
@@ -80,7 +81,7 @@ def main() -> int:
     interrupted = None
     try:
         for r in range(start, rounds):
-            quality, area, notes, per = pid.measure(current)
+            quality, area, notes, per = pid.measure(current, attempt=r)
             control = controller.observe(quality, area, r)
             print(f"round {r}  质量 {quality:.2f}  面积 {area:.1f}  "
                   f"lr={control.lr:.2f}  改善 {control.gain:+.1%}")
@@ -124,14 +125,18 @@ def main() -> int:
             if result.verdict == ACCEPT:
                 current = prop.assets
                 rejects.clear()
-                sha = checkpoint(store, current,
-                                 f"round {r}: {decision.choice} "
-                                 f"面积 {result.area[0]:.0f}→{result.area[1]:.0f}")
+                message = (f"round {r}: {decision.choice} "
+                           f"面积 {result.area[0]:.0f}→{result.area[1]:.0f}")
+                sha = checkpoint(store, current, message)
+                # 嵌套仓只在本机；镜像进主仓才能被 git push 备份出去。
+                # 主仓的 history 因此就是训练轨迹。
+                mirror(current)
+                backup = commit_mirror(ROOT, f"state: {message}")
                 journal.append({"round": r, "choice": decision.choice,
                                 "verdict": "accept", "area": result.area[1],
                                 "commit": sha, "why": decision.why})
                 print(f"  → accept 面积 {result.area[0]:.0f}→{result.area[1]:.0f}  "
-                      f"commit {sha[:7]}")
+                      f"commit {sha[:7]}  backup {(backup or '无变化')[:7]}")
             else:
                 journal.append({"round": r, "choice": decision.choice,
                                 "verdict": result.verdict, "area": area,

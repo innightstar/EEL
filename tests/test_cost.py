@@ -121,6 +121,18 @@ class TestContextIsNotDataVolume(unittest.TestCase):
         many = {f"h{i}": i for i in range(10)}
         self.assertGreater(context_tokens(many), context_tokens(one))
 
+    def test_absolute_paths_cost_the_same_regardless_of_length(self):
+        """路径是标识符，不是数据：目录名多长不该影响面积。
+
+        实测过：改用更长的沙箱目录后，同一路线的面积从 4057.5 抬到 4159.5。
+        """
+        short = context_of("C:/a/b")
+        long = context_of("C:/" + "x" * 200 + "/y.csv")
+        self.assertEqual(short, long)
+
+    def test_plain_text_still_costs_more_when_longer(self):
+        self.assertLess(context_of("hi"), context_of("hi" * 50))
+
     def test_context_of_is_monotone_but_capped(self):
         self.assertGreaterEqual(context_of({"x": "1"}), context_of(None))
         self.assertLessEqual(context_of({"x": "y" * 10000}), PREVIEW_CAP + 4)

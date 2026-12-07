@@ -71,11 +71,18 @@ class Journal:
 
 
 def load_state(store):
-    """从 git 仓库读当前资产。不存在则返回 None。"""
+    """从 git 仓库读当前资产。**空仓要返回 None**，而不是空 AssetSet。
+
+    空 AssetSet 会被当成"有状态"，接着 `assets.roots[0]` 直接 IndexError。
+    这个坑在清空状态目录后第一次续跑时踩到。
+    """
     try:
-        return store.load()
+        assets = store.load()
     except Exception:
         return None
+    if assets is None or not getattr(assets, "roots", None):
+        return None
+    return assets
 
 
 def resume_point(journal: Journal) -> int:
