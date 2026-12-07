@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from checks.golden import compare  # noqa: E402
+from eel.isolation import create as create_sandbox  # noqa: E402
 from eel.model import Action, Asset, AssetKind, AssetSet, Precondition, Rationale  # noqa: E402
 from eel.runner import Runner  # noqa: E402
 from skills.chains import register as register_chains  # noqa: E402
@@ -96,10 +97,12 @@ def main() -> None:
     # "这条路更慢"，而那不是算法成本。
     for name, steps in CHAINS.items():
         assets = build(name, steps)
-        root = make_simple(WORK / "_warm" / name.split(".")[0], "clean")
+        warm = create_sandbox(WORK, f"warm-{name.split('.')[0]}")
+        make_simple(warm.workdir, "clean")
         Runner(assets, box, run_dir=RUNS).run(
             {"id": "warm", "task_class": "xlsx-report", "done": "report exists",
-             "state": {"phase": "xlsx-report", "workdir": str(root)}}, max_steps=6)
+             "state": warm.guard({"phase": "xlsx-report",
+                                  "workdir": str(warm.workdir)})}, max_steps=6)
 
     print("=" * 82)
     print("三条工具链对照（同一任务 / 同一基准 / 同一验收；已预热）")
@@ -107,10 +110,14 @@ def main() -> None:
     for name, steps in CHAINS.items():
         assets = build(name, steps)
         for dataset in ("clean", "messy"):
-            root = make_simple(WORK / name.split(".")[0] / dataset, dataset)
+            # 每个 (链, 数据集) 一个独立沙箱：不共享目录，也不靠"先删后建"
+            sandbox = create_sandbox(WORK, f"{name}-{dataset}")
+            make_simple(sandbox.workdir, dataset)
+            root = sandbox.workdir
             task = {"id": f"{name}-{dataset}", "task_class": "xlsx-report",
                     "done": "report exists",
-                    "state": {"phase": "xlsx-report", "workdir": str(root)}}
+                    "state": sandbox.guard({"phase": "xlsx-report",
+                                            "workdir": str(root)})}
             started = time.time()
             res = Runner(assets, box, run_dir=RUNS).run(task, max_steps=6)
             elapsed = time.time() - started

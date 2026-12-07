@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from checks.golden import compare_with  # noqa: E402
+from eel.isolation import create as create_sandbox  # noqa: E402
 from eel.brief import Option, build as build_brief  # noqa: E402
 from eel.control import LoopController  # noqa: E402
 from eel.feedback import RuleFeedback  # noqa: E402
@@ -91,8 +92,9 @@ def make_task(idx: int, rng: random.Random) -> tuple[dict, dict]:
         if rng.random() < dup:
             rows.append(list(rows[-1]))          # 重复键，测去重
 
-    task_dir = WORK / f"t{idx:03d}"
-    task_dir.mkdir(parents=True, exist_ok=True)
+    # 任务隔离：每个任务一个独立沙箱目录
+    sandbox = create_sandbox(WORK, f"t{idx:03d}")
+    task_dir = sandbox.workdir
     (task_dir / "sales.csv").write_text(
         "region,product,qty,price\n" + "\n".join(",".join(r) for r in rows) + "\n",
         encoding="utf-8")
@@ -100,7 +102,8 @@ def make_task(idx: int, rng: random.Random) -> tuple[dict, dict]:
     golden = {"sheets": reference_report(rows)}
     task = {"id": f"t{idx:03d}", "task_class": "xlsx-report",
             "done": "report exists",
-            "state": {"phase": "xlsx-report", "workdir": str(task_dir)}}
+            "state": sandbox.guard({"phase": "xlsx-report",
+                                    "workdir": str(task_dir)})}
     return task, golden
 
 
