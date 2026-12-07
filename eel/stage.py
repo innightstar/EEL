@@ -34,12 +34,17 @@ class Row:
     area: int = 0
     seconds: float = 0.0
     note: str = ""
+    # 自述（status）与独立验收（accept）必须分开记（C6）。
+    # None = 这个任务没有验收器，不要把它算成"通过"。
+    accept: bool | None = None
+    why: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {"task_id": self.task_id, "task_class": self.task_class,
                 "status": self.status, "steps": self.steps,
                 "area": self.area, "seconds": round(self.seconds, 2),
-                "watchdog": self.note if self.note else ""}
+                "watchdog": self.note if self.note else "",
+                "accept": self.accept, "why": self.why}
 
 
 @dataclass
@@ -53,6 +58,8 @@ class Batch:
     budget: Budget = field(default_factory=lambda: Budget(
         max_steps=12, max_seconds=120, max_idle=4))
     toolbox_factory: Any = None
+    # 独立验收：接收任务 dict，返回 (ok, why)。不给就是"没验收"，不是"通过"。
+    verify: Any = None
 
     # ---- 任务清单 ----
     def tasks(self) -> list[dict[str, Any]]:
@@ -96,13 +103,16 @@ class Batch:
                 raw = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            accept = raw.get("accept")
             rows.append(Row(task_id=str(raw.get("task_id")),
                             task_class=str(raw.get("task_class", "")),
                             status=str(raw.get("status", "")),
                             steps=int(raw.get("steps") or 0),
                             area=int(raw.get("area") or 0),
                             seconds=float(raw.get("seconds") or 0),
-                            note=str(raw.get("watchdog") or "")))
+                            note=str(raw.get("watchdog") or ""),
+                            accept=None if accept is None else bool(accept),
+                            why=str(raw.get("why") or "")))
         return rows
 
     # ---- 执行 ----
@@ -142,12 +152,21 @@ class Batch:
                                sandbox_root=self.sandbox_root,
                                budget=self.budget,
                                failure_log=self.failures)
+            accept, why = (None, "")
+            if self.verify is not None and outcome.status == "done":
+                # 产物在沙箱里，不在任务源目录——验收必须看对地方
+                workdir = outcome.detail.get("workdir") or task["state"]["workdir"]
+                try:
+                    accept, why = self.verify(task, workdir)
+                except Exception as exc:      # 验收器自己崩了，不能算通过
+                    accept, why = False, f"验收器异常：{type(exc).__name__}: {exc}"
             row = Row(task_id=outcome.task_id,
                       task_class=str(task.get("task_class", "")),
                       status=outcome.status, steps=outcome.steps,
                       area=outcome.area, seconds=time.time() - started,
                       note=str(outcome.detail.get("watchdog")
-                               or outcome.detail.get("reason") or ""))
+                               or outcome.detail.get("reason") or ""),
+                      accept=accept, why=str(why))
             rows.append(row)
             Path(self.results).parent.mkdir(parents=True, exist_ok=True)
             with Path(self.results).open("a", encoding="utf-8") as fh:
@@ -166,24 +185,34 @@ class Batch:
         for r in rows:
             bucket = by_class.setdefault(r.task_class, {})
             bucket[r.status] = bucket.get(r.status, 0) + 1
+        measured = [r for r in rows if r.accept is not None]
+        mismatched = [r for r in measured
+                      if r.status == "done" and r.accept is False]
         return {"total": len(rows), "by_status": counts, "by_class": by_class,
                 "failures": failure_summary(self.failures),
-                "pending": len(self.tasks()) - len(self.done_ids())}
+                "pending": len(self.tasks()) - len(self.done_ids()),
+                "measured": len(measured),
+                "accepted": sum(1 for r in measured if r.accept),
+                "mismatched": len(mismatched)}
 
     def report_markdown(self) -> str:
         s = self.status()
         lines = ["# stage1 执行报告", "",
                  f"- 任务总数：{s['total']}（待跑 {s['pending']}）",
                  f"- 状态分布：{s['by_status']}",
+                 f"- 独立验收：测了 {s['measured']} 个，通过 "
+                 f"{s['accepted']} 个，**自述通过但验收失败 {s['mismatched']} 个**",
                  f"- 失败库：{s['failures']}", "", "## 按任务类", ""]
         for cls, counter in sorted(s["by_class"].items()):
             lines.append(f"- {cls}: {counter}")
         lines += ["", "## 逐任务", "",
-                  "| 任务 | 状态 | 步数 | 面积 | 备注 |",
-                  "|---|---|---|---|---|"]
+                  "| 任务 | 自述 | 独立验收 | 步数 | 面积 | 备注 |",
+                  "|---|---|---|---|---|---|"]
         for r in self.history():
-            lines.append(f"| {r.task_id} | {r.status} | {r.steps} | {r.area} "
-                         f"| {r.note[:40]} |")
+            verdict = {None: "未测", True: "通过",
+                       False: "失败"}[r.accept]
+            lines.append(f"| {r.task_id} | {r.status} | {verdict} | {r.steps} "
+                         f"| {r.area} | {r.note[:30] or r.why[:30]} |")
         return "\n".join(lines) + "\n"
 
     def write_report(self, path: Path | str) -> Path:

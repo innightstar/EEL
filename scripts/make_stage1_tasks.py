@@ -1,7 +1,10 @@
-"""生成 stage1 的任务包：每个任务一个目录、一份输入、一条判据。
+"""生成 stage1 的任务包：每个任务一个目录、一份输入、**一份冻结基准**。
 
-任务定义只写**最小的四要素**（id / task_class / done / state.workdir），
-其余交给 `taskentry` 校验。这样任务包本身不会因为字段演进失效。
+任务定义只写最小四要素（id / task_class / done / state.workdir），
+但 `done` 只回答"任务自己做完了吗"。**做得对不对**要靠冻结基准逐格对照，
+所以每个任务目录里同时写一份 `golden.json`——在生成时算一次，之后只读。
+
+这是 C5 的可执行版本：基准不能每次跑都重算，否则实现和期望会一起漂。
 """
 
 import csv
@@ -14,10 +17,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from scripts.build_golden import reference_report, reference_rows  # noqa: E402
+
 TASKS_DIR = ROOT / "tasks" / "stage1"
 MANIFEST = ROOT / "tasks" / "stage1.jsonl"
 
-# 三类数据形态：干净 / 有脏行 / 有重复键
 SHAPES = {
     "clean": [["east", "a", "2", "10"], ["east", "b", "1", "30"],
               ["west", "a", "5", "10"], ["north", "c", "3", "7"]],
@@ -37,6 +41,14 @@ def write_input(target: Path, shape: str) -> None:
         writer.writerows(SHAPES[shape])
 
 
+def write_golden(target: Path, shape: str) -> None:
+    rows = SHAPES[shape]
+    golden = {"sheets": reference_report(reference_rows(rows))}
+    (target / "golden.json").write_text(
+        json.dumps(golden, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
+
+
 def main() -> None:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
     if TASKS_DIR.exists():
@@ -53,6 +65,7 @@ def main() -> None:
             task_id = f"rpt-{shape}-{i:02d}"
             workdir = TASKS_DIR / task_id
             write_input(workdir, shape)
+            write_golden(workdir, shape)      # 冻结基准：只读，之后不再重算
             rows.append({
                 "id": task_id,
                 "task_class": "xlsx-report",
@@ -66,9 +79,7 @@ def main() -> None:
     MANIFEST.write_text(
         "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
         encoding="utf-8")
-    print(f"生成 {len(rows)} 个任务 → {MANIFEST}")
-    for r in rows[:3]:
-        print(f"  {r['id']:16s} {r['task_class']}  {r['state']['workdir']}")
+    print(f"生成 {len(rows)} 个任务（含冻结基准）→ {MANIFEST}")
 
 
 if __name__ == "__main__":

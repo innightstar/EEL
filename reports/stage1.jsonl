@@ -1,6 +1,6 @@
-{"task_id": "rpt-clean-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.27, "watchdog": ""}
-{"task_id": "rpt-clean-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.01, "watchdog": ""}
-{"task_id": "rpt-dirty-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.02, "watchdog": ""}
-{"task_id": "rpt-dirty-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.01, "watchdog": ""}
-{"task_id": "rpt-dupes-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 623, "seconds": 0.02, "watchdog": ""}
-{"task_id": "rpt-dupes-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 623, "seconds": 0.01, "watchdog": ""}
+{"task_id": "rpt-clean-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.62, "watchdog": "", "accept": true, "why": "逐格与基准一致"}
+{"task_id": "rpt-clean-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.06, "watchdog": "", "accept": true, "why": "逐格与基准一致"}
+{"task_id": "rpt-dirty-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.05, "watchdog": "", "accept": true, "why": "逐格与基准一致"}
+{"task_id": "rpt-dirty-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 646, "seconds": 0.05, "watchdog": "", "accept": true, "why": "逐格与基准一致"}
+{"task_id": "rpt-dupes-00", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 623, "seconds": 0.05, "watchdog": "", "accept": true, "why": "逐格与基准一致"}
+{"task_id": "rpt-dupes-01", "task_class": "xlsx-report", "status": "done", "steps": 5, "area": 623, "seconds": 0.05, "watchdog": "", "accept": true, "why": "逐格与基准一致"}
