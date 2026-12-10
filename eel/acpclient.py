@@ -48,6 +48,8 @@ from pathlib import Path
 from queue import Empty, Queue
 from typing import Any
 
+from .qqtext import for_agent
+
 EXE = os.environ.get("DSH_NODE_EXECUTABLE",
                      r"D:\DeepseekHarness\DeepSeek Harness.exe")
 INSTALL = os.environ.get(
@@ -242,6 +244,10 @@ class AcpServer:
                     thoughts.append(str(content.get("text") or ""))
             elif kind == "usage_update":
                 used = int(update.get("used") or used)
+            elif isinstance(kind, str) and kind.startswith("tool"):
+                # agent 调了什么工具——排查"谁在偷偷发消息"的关键证据
+                print(f"[工具] {kind} {json.dumps(update, ensure_ascii=False)[:200]}",
+                      flush=True)
 
         # 响应比最后几个 update 先到是正常的：把队列里剩下的通知收干净再拼文本，
         # 否则会丢掉最后一段答案（第一版就是这么丢的）。

@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .qqtext import for_agent
+
 DEFAULT_EXE = os.environ.get("DSH_NODE_EXECUTABLE",
                              r"D:\DeepseekHarness\DeepSeek Harness.exe")
 DEFAULT_INSTALL = os.environ.get(
@@ -201,7 +203,7 @@ class DshBackedChat:
         self.history: list[dict[str, Any]] = []
 
     def say(self, text: str) -> dict[str, Any]:
-        result = self.sessions.ask(self.bucket, text)
+        result = self.sessions.ask(self.bucket, for_agent(text))
         record = {"ask": text, **result.to_dict()}
         self.history.append(record)
         if self.cold is not None:

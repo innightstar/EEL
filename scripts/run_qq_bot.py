@@ -94,6 +94,8 @@ def echo(prompt: str) -> str:
 def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
     ap = argparse.ArgumentParser()
+    ap.add_argument("--api-token", default="",
+                    help="OneBot API 令牌；缺省读 runs/qq-bot/api-token.txt")
     ap.add_argument("--base-url", default="http://127.0.0.1:3000",
                     help="NapCat 的 HTTP 服务端地址")
     ap.add_argument("--token", default="", help="NapCat 配置的 token")
@@ -107,6 +109,12 @@ def main() -> int:
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
                     help="单条消息的 DSH 运行超时（秒）")
+    ap.add_argument("--send", choices=("never", "auto", "always"),
+                    default="never",
+                    help="桥是否主动发送：never=不发（默认，agent 自己会发）；"
+                         "auto=没发过才补发；always=总是发")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="只处理不发送（等同于 --send never）")
     ap.add_argument("--offline", action="store_true",
                     help="不调模型，用回声（测试接线用）")
     ap.add_argument("--allow-users", default="",
@@ -176,7 +184,12 @@ def main() -> int:
         print("⚠ 白名单为空 = 谁都不回。要放行请加 --allow-users/--allow-groups，"
               "或显式写 *")
 
-    client = OneBotClient(base_url=args.base_url, token=args.token)
+    api_token = args.api_token
+    if not api_token:
+        token_file = data_dir / "api-token.txt"
+        if token_file.exists():
+            api_token = token_file.read_text(encoding="utf-8").strip()
+    client = OneBotClient(base_url=args.base_url, token=api_token)
     try:
         info = client.login_info()
         print(f"已连上桥：{info}")
@@ -184,8 +197,14 @@ def main() -> int:
         print(f"⚠ 连不上桥：{exc}")
         print("  仍然启动上报接收器；装好 NapCat 后它就能工作。")
 
-    bot = Bot(client, session_factory,
-              allowlist=allow, notify_denied=args.notify_denied)
+    bot = Bot(client, session_factory, allowlist=allow,
+              notify_denied=args.notify_denied,
+              send_mode="never" if args.dry_run else args.send)
+    print(f"发送策略：{bot.send_mode}"
+          + ("（桥不发送，等 agent 自己发）" if bot.send_mode == "never" else ""))
+    if args.dry_run:
+        bot.client.send = lambda inc, text: {"dry": True, "would_send": text[:20]}
+        print("⚠ dry-run：只处理不发送——用于确认第二条回复是谁发的")
     print(f"数据目录：{data_dir}")
     try:
         serve_http(bot, host=args.host, port=args.port)

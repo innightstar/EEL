@@ -117,6 +117,33 @@ class OneBotClient:
     def login_info(self) -> dict[str, Any]:
         return self._post("get_login_info", {})
 
+    def recent_self_texts(self, incoming: Incoming, count: int = 5) -> list[str]:
+        """最近几条**自己发的**消息文本。
+
+        用途：发送前查重。如果 agent 已经自己用 API 发过同样一句，
+        这里能看到，就不会再发一遍。
+        """
+        action = ("get_group_msg_history" if incoming.scope == GROUP
+                  else "get_friend_msg_history")
+        key = "group_id" if incoming.scope == GROUP else "user_id"
+        try:
+            result = self._post(action, {key: incoming.peer_id, "count": count})
+        except Exception:
+            return []
+        messages = ((result.get("data") or {}).get("messages") or [])
+        texts = []
+        for msg in messages:
+            sender = (msg.get("sender") or {})
+            if str(sender.get("user_id")) != str(incoming.self_id):
+                continue
+            body = msg.get("message")
+            if isinstance(body, list):
+                body = "".join(str((seg.get("data") or {}).get("text") or "")
+                               for seg in body if isinstance(seg, dict)
+                               and seg.get("type") == "text")
+            texts.append(str(body or "").strip())
+        return texts
+
     def send(self, incoming: Incoming, text: str) -> dict[str, Any]:
         action = "send_group_msg" if incoming.scope == GROUP else "send_private_msg"
         key = "group_id" if incoming.scope == GROUP else "user_id"
@@ -135,10 +162,17 @@ class Bot:
     session_for: Callable[[Incoming], Any]
     allowlist: AllowList = field(default_factory=AllowList)   # 空 = 全拒
     notify_denied: bool = False        # 默认静默：回"无权限"会暴露 bot、可能引发循环
+    # 发送策略：
+    #   never  —— 桥不发（agent 自己会发时用这个，避免重复）
+    #   auto   —— 只在"最近历史里没有这句"时发（保证有且仅有一条）
+    #   always —— 桥总是发（默认老行为）
+    send_mode: str = "auto"
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
     denied: int = 0
+    sent_calls: int = 0
+    duplicates: int = 0
     errors: list[str] = field(default_factory=list)
 
     def handle(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -168,6 +202,8 @@ class Bot:
         if not incoming.text:
             self.skipped += 1
             return {"ok": True, "skipped": "empty text"}
+        print(f"[收到] {incoming.scope} {incoming.peer_id} "
+              f"mid={incoming.message_id} len={len(incoming.text)}", flush=True)
 
         session = self.session_for(incoming)
         try:
@@ -177,6 +213,28 @@ class Bot:
             self.errors.append(f"{type(exc).__name__}: {exc}")
             reply = "（内部错误，已记录）"
 
+        # 发送策略
+        if self.send_mode == "never":
+            print(f"[不发送] 桥已关闭主动发送（mid={incoming.message_id}）",
+                  flush=True)
+            return {"ok": True, "skipped": "send-disabled", "reply": reply}
+
+        # auto：agent 可能已经自己发过同一句（它知道 API 地址），那就别再发
+        if self.send_mode == "auto":
+            recent = []
+            try:
+                recent = self.client.recent_self_texts(incoming, count=3)
+            except Exception:
+                recent = []
+            if any(r.strip() == reply.strip() for r in recent if r):
+                self.duplicates += 1
+                print(f"[查重] 已发过同样内容，跳过发送"
+                      f"（mid={incoming.message_id}）", flush=True)
+                return {"ok": True, "skipped": "duplicate-send", "reply": reply}
+
+        self.sent_calls += 1
+        print(f"[发送] #{self.sent_calls} {incoming.scope} {incoming.peer_id} "
+              f"len={len(reply)} mid={incoming.message_id}", flush=True)
         try:
             sent = self.client.send(incoming, reply)
         except Exception as exc:
@@ -187,7 +245,8 @@ class Bot:
 
     def stats(self) -> dict[str, Any]:
         return {"handled": self.handled, "skipped": self.skipped,
-                "denied": self.denied, "errors": len(self.errors),
+                "denied": self.denied, "duplicates": self.duplicates,
+                "errors": len(self.errors),
                 "last_errors": self.errors[-3:]}
 
 
