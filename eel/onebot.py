@@ -200,15 +200,47 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:            # noqa: N802
+        def _read_body(self) -> bytes:
+            """读请求体。**必须支持 chunked**：NapCat 就用它，没有 content-length。
+
+            第一版只读 content-length，于是 NapCat 的每次上报都变成空 body，
+            bot 把它当心跳忽略——现象是"用户发了消息但毫无反应"。
+            """
+            if "chunked" in (self.headers.get("transfer-encoding") or "").lower():
+                chunks: list[bytes] = []
+                while True:
+                    size_line = self.rfile.readline().strip()
+                    if not size_line:
+                        break
+                    try:
+                        size = int(size_line.split(b";")[0], 16)
+                    except ValueError:
+                        break
+                    if size == 0:
+                        self.rfile.readline()      # 结尾 CRLF
+                        break
+                    chunks.append(self.rfile.read(size))
+                    self.rfile.read(2)             # 每块后的 CRLF
+                return b"".join(chunks)
             length = int(self.headers.get("content-length") or 0)
-            raw = self.rfile.read(length) if length else b"{}"
+            return self.rfile.read(length) if length else b""
+
+        def do_POST(self) -> None:            # noqa: N802
+            raw = self._read_body()
+            # 访问日志：不打印就没有证据判断"桥到底有没有上报"
+            print(f"[上报] {self.client_address[0]}:{self.client_address[1]} "
+                  f"{len(raw)}B "
+                  f"te={self.headers.get('transfer-encoding') or '-'} "
+                  f"{raw[:80].decode('utf-8', 'replace')}", flush=True)
             try:
                 event = json.loads(raw.decode("utf-8"))
             except json.JSONDecodeError:
                 self._reply(400, {"ok": False, "error": "bad json"})
                 return
             result = bot.handle(event)
+            print(f"[处理] ok={result.get('ok')} "
+                  f"skipped={result.get('skipped', '-')} "
+                  f"reply={str(result.get('reply', ''))[:40]!r}", flush=True)
             self._reply(200 if result.get("ok") else 500, result)
 
         def _reply(self, code: int, payload: dict[str, Any]) -> None:

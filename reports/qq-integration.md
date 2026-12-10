@@ -1,75 +1,103 @@
-# 接入 QQ（OneBot）
+# 接入 QQ（OneBot）——实测记录
 
-## 结论先说
+## 最终架构
 
-**本机现在接不了真 QQ**：QQ 客户端在跑（`D:\QQ\QQ.exe`，8 个进程），但没有任何
-OneBot 桥，也没有标准端口在听。要做到"QQ 里跟 EEL 聊"，必须先装一个桥。
+```
+QQ 私聊 2651208410 / 群 263735866
+        ↓
+NapCat 4.18.4（QQ 9.9.31，WinBoot 注入，bot 账号 242649208）
+        ↓ OneBot v11 HTTP 上报（chunked）
+run_qq_bot.py :8080（白名单 → 每 peer 一个常驻 ACP 会话）
+        ↓ JSON-RPC over stdio
+dsh --profile acp（常驻，多会话，无冷启动）
+        ↓
+回复 → NapCat HTTP API :3000 → QQ
+```
 
-同时确认：**DSH 没有现成的 DeepSeek 聊天接入插件**（205 个插件 / 24 个 bundle
-里都没有；只有 `deepseek-chat-import`，那是导入导出）。
+## 安装位置（本机）
 
-## 探测结果（实测）
-
-| 检查 | 结果 |
+| 项 | 值 |
 |---|---|
-| QQ 客户端 | ✅ 在跑 |
-| NapCat / LLOneBot / go-cqhttp / Lagrange 目录 | ❌ 都没有 |
-| 端口 3000 / 3001 / 5700 / 6700 / 8080 / 8081 | ❌ 没有监听 |
-| DSH 插件里的 QQ 渠道 | ❌ 无 |
+| NapCat | `D:\NapCat`（`launcher-user.bat` 启动，WinBoot 注入） |
+| QQ | `D:\QQ`（9.9.31-49738，**文件未被修改**） |
+| WebUI | `http://127.0.0.1:6099/webui?token=255dc1a396bf` |
+| OneBot API | `http://127.0.0.1:3000` |
+| 上报地址 | `http://127.0.0.1:8080/` |
+| bot 账号 | 242649208 |
+| 白名单 | `specs/qq-allowlist.json`：私聊 2651208410、群 263735866 |
 
-## 已实现：OneBot 适配器（不依赖 QQ 就能测）
+## 启动顺序
 
-`eel/onebot.py` + `scripts/run_qq_bot.py`，用假桥跑通了端到端：
+```powershell
+# 1. NapCat（拉起 QQ 并注入）
+cd D:\NapCat && .\launcher-user.bat
 
-```
-→ 回复：收到：帮我看看分级记忆现在什么情况
-→ 发往桥：/send_private_msg  {'user_id': 42, 'message': '...'}
-→ 重复消息：duplicate
-→ 统计：{'handled': 1, 'skipped': 1, 'errors': 0}
-→ 会话数：1，该会话轮次：2
-→ L3 落盘：cold/artifacts/turns/turn-001.json, turn-002.json
-```
-
-### 三条它已经做对的事
-
-1. **去重**：同一个 `message_id` 不会回复两次（群里重发很难看）。
-2. **不理自己**：`self_id` 的消息跳过，否则会自问自答。
-3. **会话隔离**：每个 (私聊/群, peer) 一个 `ChatSession`——
-   **同一人上下文连续，不同人互不污染**，各自一套 L1/L2/L3。
-
-## 要接真 QQ，三步
-
-1. 装 **NapCat**（<https://github.com/NapNeko/NapCatQQ>，接管已登录的 QQNT）；
-2. 在它的 WebUI 里开 **HTTP 服务端**（默认 3000）和 **HTTP 上报**，
-   上报地址填 `http://127.0.0.1:8080/`；记下 token；
-3. 跑：
-
-```bash
-python eel-replica/scripts/run_qq_bot.py \
-  --base-url http://127.0.0.1:3000 --token <token>
+# 2. bot
+python eel-replica/scripts/run_qq_bot.py --backend acp --host 0.0.0.0
 ```
 
-先不接模型、只验接线：
+`config/webui.json` 里 `autoLoginAccount: "242649208"` 已设置，重启**不需要再扫码**。
 
-```bash
-python eel-replica/scripts/run_qq_bot.py --offline
+## 五个坑（都踩过，都有解）
+
+### 1. NapCat 官方发布没了
+
+`NapNeko/NapCatQQ` 于 **2026-11-10 停止维护并清空**，仓库还在但 releases 为 0。
+用社区归档 fork `vb2250158/NapCatQQ` 的 `NapCat.Shell.Windows.OneKey.zip`，
+**sha256 与 API 给的 digest 一致**（`64e798c5…`）才解压使用。
+
+### 2. GitHub 走 VPN 反而更慢
+
+实测：直连 211 KB/s → 5.1 MB/s（续传时），走 SOCKS 代理 214 KB/s 且更不稳。
+**下载不要走代理**；只有 `github.com` HTML 与 API 需要代理。
+
+### 3. `-q` 快速登录不生效
+
+`launcher-user.bat -q 242649208` 的 `-q` 被 `NapCatWinBootMain.exe` 丢弃
+（日志里 `Boot Command: "D:\QQ\QQ.exe" --enable-logging` 没有它）。
+正解：在 `config/webui.json` 设 `autoLoginAccount`，NapCat 自己快速登录。
+
+### 4. WebUI 的 API 签名伪造不了
+
+`Authorization` 里是 HMAC 签名的凭证（`secretKey` 每次启动随机），
+不能手搓。改配置就走**改文件 + 重启**，别跟 WebUI 认证较劲。
+
+### 5. `Transfer-Encoding: chunked`（最隐蔽）
+
+NapCat 的上报**没有 `content-length`**，用 chunked 分块。
+第一版只按 `content-length` 读，于是每条上报都是空 body，bot 当心跳丢掉。
+**现象：QQ 里有「接收」记录，bot 毫无反应。**
+
+修法：先看 `Transfer-Encoding`，是 chunked 就逐块读。
+回归测试 `tests/test_http_chunked.py` 手工构造 chunked 请求钉住它。
+
+## 排查方法（这次唯一有效的手段）
+
+给 bot 加访问日志，一行区分三种故障：
+
+```
+[上报] 127.0.0.1:57192 167B te=chunked {"post_type": "message", ...}
+[处理] ok=True skipped=- reply='...'
 ```
 
-（`--offline` 用回声回复，验证"QQ 发消息 → 收到回复"这条路通不通。）
+| 现象 | 病灶 |
+|---|---|
+| 没有 `[上报]` | NapCat 没触发上报（客户端配置/端口） |
+| `[上报] ... 0B` | 请求体没读出来（chunked！） |
+| `skipped=not allowed` | 白名单拦截 |
+| `ok=False` | 回复发送失败（看 NapCat 端 retcode） |
 
-## 换成别的桥
+## 性能
 
-只要它说 OneBot v11，就不用改代码：`--base-url` 指过去即可。
-LLOneBot / go-cqhttp / Lagrange 都是同一协议。
-
-## 一个不用 QQ 的替代
-
-DSH 自带 Web GUI——你现在就在里面。如果只是要"一个能长期聊的界面"，
-直接用 DSH 会话比接 QQ 省事：它已经有会话持久化、上下文压缩、工具调用。
-接 QQ 的唯一额外价值是**手机可用**和**群里多人用**。
+| 后端 | 首轮 | 后续 | 说明 |
+|---|---|---|---|
+| `acp`（常驻） | 0.6s | 1.4–4.8s | 默认；会话在进程内，记得上文 |
+| `dsh`（每轮起进程） | 3.0s | 3.2s | 靠 `--session-id` 接磁盘会话 |
+| `eel`（单次模型） | ~1s | ~1s | 无工具 |
 
 ## 边界
 
-- **`--offline` 模式不接模型**：只验证接线，回复是回声。
-- **同步处理**：一次一条事件，群里刷屏会排队。量大要改异步或投队列。
-- **没有权限控制**：谁私聊都会得到回复、都消耗 token。上线前要加白名单。
+- **NapCat 有版本兼容警告**：`PacketBackend 不支持 9.9.31-49738`，靠 Major 兜底。
+  功能可用，但升级 QQ 前先确认 NapCat 是否跟上。
+- **权限默认拒绝**：`session/request_permission` 里没有 allow 选项时一律 cancelled。
+- **单条超时 300s**：超时会 `session/cancel`，不会挂死。
