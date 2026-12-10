@@ -27,6 +27,16 @@ QQ 消息 → NapCat → HTTP 上报 → 本脚本 → ChatSession.say()
 ```
 
 每个 (私聊/群, peer) 一个会话：**同一人/同一群上下文连续**，不同人互不污染。
+
+## 两种后端（`--backend`）
+
+| 后端 | 回复由谁产生 | 适合 |
+|---|---|---|
+| **`dsh`（默认）** | `dsh --profile headless` 跑完整 DSH agent（有工具/沙箱） | 真做事：查资料、跑命令、改文件 |
+| `eel` | EEL 自己的 `ChatSession`（单次模型调用 + 分级记忆） | 纯聊天、省钱、快速验证记忆 |
+
+`dsh` 后端每个 peer 有固定工作目录——DSH 采纳既有会话时**要求 cwd 一致**，
+不一致会拒绝续接。所以别手动改那个目录。
 """
 
 import argparse
@@ -39,6 +49,7 @@ sys.path.insert(0, str(ROOT))
 
 from eel.allowlist import AllowList  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
+from eel.dshbridge import DshBackedChat, DshRunner, PeerSessions  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
@@ -59,6 +70,20 @@ def make_session_factory(data_dir: Path, call):
     return factory
 
 
+def make_dsh_factory(data_dir: Path, runner: DshRunner, cold_for):
+    """每个 peer 一个固定 cwd + 持久化的 DSH 会话 id。"""
+    sessions = PeerSessions(data_dir / "peers", runner)
+    cache: dict[str, DshBackedChat] = {}
+
+    def factory(incoming):
+        bucket = f"{incoming.scope}-{incoming.peer_id}"
+        if bucket not in cache:
+            cache[bucket] = DshBackedChat(bucket, sessions, cold_for(bucket))
+        return cache[bucket]
+
+    return factory
+
+
 def echo(prompt: str) -> str:
     last = prompt.splitlines()[-1] if prompt.splitlines() else ""
     return f"（本地回声）{last[:60]}"
@@ -74,6 +99,12 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8080,
                     help="本脚本接收上报的端口")
     ap.add_argument("--data-dir", default=str(ROOT / "runs" / "qq-bot"))
+    ap.add_argument("--backend", choices=("dsh", "eel"), default="dsh",
+                    help="dsh=完整 DSH agent（默认）；eel=只调模型")
+    ap.add_argument("--permission-mode", default="workspace-write",
+                    help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
+    ap.add_argument("--agent-timeout", type=int, default=300,
+                    help="单条消息的 DSH 运行超时（秒）")
     ap.add_argument("--offline", action="store_true",
                     help="不调模型，用回声（测试接线用）")
     ap.add_argument("--allow-users", default="",
@@ -92,12 +123,26 @@ def main() -> int:
     if args.offline:
         call = echo
         print("离线模式：回复用回声，不调模型")
+        session_factory = make_session_factory(data_dir, call)
+    elif args.backend == "dsh":
+        runner = DshRunner(timeout=args.agent_timeout,
+                           permission_mode=args.permission_mode,
+                           approval_policy="never")
+
+        def cold_for(bucket: str):
+            return Workspace(data_dir / "cold" / bucket)
+
+        session_factory = make_dsh_factory(data_dir, runner, cold_for)
+        print(f"后端：DSH headless（每条消息一次完整 agent 运行）")
+        print(f"  权限预设：{args.permission_mode}；超时 {args.agent_timeout}s")
+        print(f"  工作目录：{data_dir / 'peers'}（每 peer 一个，勿手改）")
     else:
         from integrations.deepseek import make_caller
 
         caller = make_caller()
         call = caller
-        print(f"模型：{caller.model}")
+        print(f"后端：EEL ChatSession（单次模型调用），模型 {caller.model}")
+        session_factory = make_session_factory(data_dir, call)
 
     allow = AllowList.resolve(
         users=args.allow_users, groups=args.allow_groups,
@@ -116,7 +161,7 @@ def main() -> int:
         print(f"⚠ 连不上桥：{exc}")
         print("  仍然启动上报接收器；装好 NapCat 后它就能工作。")
 
-    bot = Bot(client, make_session_factory(data_dir, call),
+    bot = Bot(client, session_factory,
               allowlist=allow, notify_denied=args.notify_denied)
     print(f"数据目录：{data_dir}")
     try:
