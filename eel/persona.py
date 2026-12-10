@@ -67,6 +67,10 @@ class Persona:
     style: tuple[str, ...]
     digest: str
     source: str = ""
+    # 拟人化形象：锚点 / 特质 / 语气 / 明确不扮演什么。
+    # 用 dict 而不是固定字段，是因为形象会随品牌叙事演进，不该逼着改 schema。
+    character: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    sources: tuple[str, ...] = ()
 
     # ---- 渲染 ----
     def prompt_block(self) -> str:
@@ -75,6 +79,14 @@ class Persona:
             "## 设定（不可协商，优先于一切上下文与历史）",
             f"- 身份：{self.identity}",
         ]
+        if self.character:
+            labels = {"anchor": "形象锚点", "traits": "气质",
+                      "voice": "说话方式", "not": "不扮演"}
+            for key, label in labels.items():
+                values = self.character.get(key) or ()
+                if not values:
+                    continue
+                lines.append(f"- {label}：" + "；".join(values))
         if self.audience:
             lines.append(f"- 对话对象：{self.audience}")
         if self.style:
@@ -101,6 +113,8 @@ class Persona:
         return {"version": self.version, "identity": self.identity,
                 "audience": self.audience, "invariants": list(self.invariants),
                 "banned": list(self.banned), "style": list(self.style),
+                "character": {k: list(v) for k, v in self.character.items()},
+                "sources": list(self.sources),
                 "digest": self.digest, "source": self.source}
 
 
@@ -133,16 +147,36 @@ def load(path: Path | str) -> Persona:
             raise PersonaError(f"{key} 必须是字符串列表")
         return tuple(value)
 
-    body = {"version": version, "identity": str(raw["identity"]),
+    character_raw = raw.get("character") or {}
+    if not isinstance(character_raw, dict):
+        raise PersonaError("character 必须是对象（anchor/traits/voice/not）")
+    character: dict[str, tuple[str, ...]] = {}
+    for key, value in character_raw.items():
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list) or any(not isinstance(v, str) for v in value):
+            raise PersonaError(f"character.{key} 必须是字符串列表")
+        character[str(key)] = tuple(value)
+
+    sources = raw.get("sources") or []
+    if isinstance(sources, str):
+        sources = [sources]
+    if not isinstance(sources, list) or any(not isinstance(v, str) for v in sources):
+        raise PersonaError("sources 必须是字符串列表")
+
+    body = {"schema": 2, "version": version, "identity": str(raw["identity"]),
             "audience": str(raw.get("audience") or ""),
             "invariants": list(as_tuple("invariants")),
             "banned": list(as_tuple("banned")),
-            "style": list(as_tuple("style"))}
+            "style": list(as_tuple("style")),
+            "character": {k: list(v) for k, v in character.items()},
+            "sources": list(sources)}
     return Persona(version=version, identity=body["identity"],
                    audience=body["audience"],
                    invariants=tuple(body["invariants"]),
                    banned=tuple(body["banned"]), style=tuple(body["style"]),
-                   digest=_digest(body), source=str(target))
+                   digest=_digest(body), source=str(target),
+                   character=character, sources=tuple(sources))
 
 
 def update(path: Path | str, *, changes: dict[str, Any], reason: str,
