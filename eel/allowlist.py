@@ -73,6 +73,27 @@ class AllowList:
         raw = json.loads(target.read_text(encoding="utf-8"))
         return cls.from_config(raw, source=str(target))
 
+    # ---- 解析来源（优先级可测，不埋在命令行解析里）----
+    @classmethod
+    def resolve(cls, *, users: str = "", groups: str = "",
+                file: str = "", default_file: str = "") -> "AllowList":
+        """按优先级取配置：命令行 users/groups > --allow-file > 默认文件 > 空（全拒）。
+
+        顺序是刻意的：**最具体的覆盖最泛化的**。临时的 `--allow-users` 不该被
+        仓库里的默认文件盖掉，否则调试时会怀疑人生。
+        """
+        explicit = [x for x in (users or "").split(",") if x.strip()] + \
+                   [x for x in (groups or "").split(",") if x.strip()]
+        if explicit:
+            return cls.from_config(
+                {"users": [x for x in (users or "").split(",") if x.strip()],
+                 "groups": [x for x in (groups or "").split(",") if x.strip()]},
+                source="命令行")
+        for candidate in (file, default_file):
+            if candidate and Path(candidate).exists():
+                return cls.from_file(candidate)
+        return cls(source="未配置")
+
     # ---- 判定 ----
     def allows(self, incoming) -> tuple[bool, str]:
         """返回 (是否放行, 原因)。原因用于日志与统计，不发给用户。"""

@@ -81,7 +81,7 @@ def main() -> int:
     ap.add_argument("--allow-groups", default="",
                     help="允许的群号，逗号分隔；* 表示全放行")
     ap.add_argument("--allow-file", default="",
-                    help='白名单 JSON：{"users": [...], "groups": [...]}')
+                    help='白名单 JSON；缺省读 specs/qq-allowlist.json')
     ap.add_argument("--notify-denied", action="store_true",
                     help="被拒时回一句（默认静默）")
     args = ap.parse_args()
@@ -99,13 +99,10 @@ def main() -> int:
         call = caller
         print(f"模型：{caller.model}")
 
-    if args.allow_file:
-        allow = AllowList.from_file(args.allow_file)
-    else:
-        allow = AllowList.from_config(
-            {"users": [x for x in args.allow_users.split(",") if x.strip()],
-             "groups": [x for x in args.allow_groups.split(",") if x.strip()]},
-            source="命令行")
+    allow = AllowList.resolve(
+        users=args.allow_users, groups=args.allow_groups,
+        file=args.allow_file,
+        default_file=str(ROOT / "specs" / "qq-allowlist.json"))
     print(f"白名单：{allow.describe()}")
     if not allow.allow_all and not allow.users and not allow.groups:
         print("⚠ 白名单为空 = 谁都不回。要放行请加 --allow-users/--allow-groups，"
