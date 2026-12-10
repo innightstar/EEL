@@ -180,6 +180,7 @@ class Bot:
     media_dir: Path | None = None    # 图片/文件落到这里，agent 才能本地读取
     vision_config: Any = None         # 配了视觉端点就把图片转成描述
     gate: Any = None                  # 群聊门控：判断要不要回应
+    ticker: Any = None                # 主动开口的调度器（默认无）
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
@@ -218,6 +219,10 @@ class Bot:
             return {"ok": True, "skipped": "empty text"}
         print(f"[收到] {incoming.scope} {incoming.peer_id} "
               f"mid={incoming.message_id} len={len(incoming.text)}", flush=True)
+
+        if self.ticker is not None and incoming.scope == "group":
+            # 有人说话 = 群里不安静，主动开口要等安静下来
+            self.ticker.note_activity(f"group-{incoming.peer_id}")
 
         # 群聊门控：先判断"要不要回"，再决定"要不要思考"。
         # 放在媒体下载之前——不回的消息连图都不用下。

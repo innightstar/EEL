@@ -60,6 +60,8 @@ from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
+from eel.initiative import InitiativeConfig  # noqa: E402
+from eel.initiative_loop import Ticker  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.vision import VisionConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
@@ -120,6 +122,12 @@ def main() -> int:
                     help="单条消息的 DSH 运行超时（秒）")
     ap.add_argument("--acp-patch", default=str(ROOT / "specs" / "acp-image.patch.yml"),
                     help="覆盖 acp profile（让模型声明图片输入）")
+    ap.add_argument("--initiative", choices=("off", "dry", "on"),
+                    default="off",
+                    help="主动开口：off 关 / dry 只生成不发送 / on 真发")
+    ap.add_argument("--initiative-prob", type=float, default=0.03)
+    ap.add_argument("--initiative-idle", type=int, default=180)
+    ap.add_argument("--initiative-cooldown", type=int, default=900)
     ap.add_argument("--group-gate", choices=("off", "mention", "semantic"),
                     default="semantic",
                     help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
@@ -313,7 +321,38 @@ def main() -> int:
     else:
         print("群聊门控：关（群消息都回）")
 
+    ticker = None
+    if args.initiative != "off" and args.group_gate != "off":
+        groups = [f"group-{g}" for g in allow.groups] if hasattr(
+            allow, "groups") else []
+        chat_cache: dict[str, Any] = {}
+
+        def chat_for(peer: str):
+            if peer not in chat_cache:
+                chat_cache[peer] = session_factory(
+                    type("Inc", (), {"scope": "group", "peer_id": int(
+                        peer.split("-", 1)[1])})())
+            return chat_cache[peer]
+
+        ticker = Ticker(
+            config=InitiativeConfig(probability=args.initiative_prob,
+                                    min_idle_s=args.initiative_idle,
+                                    cooldown_s=args.initiative_cooldown),
+            state_path=data_dir / "initiative.json",
+            chat_for=chat_for,
+            send=lambda peer, text: client.send(
+                type("Inc", (), {"scope": "group", "peer_id": int(
+                    peer.split("-", 1)[1])})(), text),
+            context_for=lambda peer: gate.history if gate else [],
+            memory_for=(lambda peer: [m.value for m in memory.active(peer)]
+                        if memory else []),
+            groups=groups, dry_run=args.initiative == "dry")
+        print(f"主动开口：{args.initiative}（p={args.initiative_prob}，"
+              f"空闲 {args.initiative_idle}s，冷却 {args.initiative_cooldown}s，"
+              f"群 {groups}）")
+
     bot = Bot(client, session_factory, allowlist=allow, gate=gate,
+              ticker=ticker,
               notify_denied=args.notify_denied,
               send_mode="never" if args.dry_run else args.send,
               media_dir=data_dir / "media",
