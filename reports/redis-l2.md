@@ -18,22 +18,38 @@
 | 配置 | `D:\Redis\redis.conf` |
 | 客户端 | `pip install redis` → 8.2.0 |
 | 端口 | `127.0.0.1:6379` + `[::1]:6379` |
+| 开机自启 | 启动文件夹 `EEL-Redis.cmd` → `scripts/start_redis.ps1` |
 
-启动（**必须用相对配置路径 + 工作目录**）：
+### 手动启动（必须用相对配置路径 + 工作目录）
 
 ```powershell
 Start-Process -FilePath "D:\Redis\redis-server.exe" -ArgumentList "redis.conf" `
               -WorkingDirectory "D:\Redis" -WindowStyle Hidden
 ```
 
-为什么要这样：msys2 版把参数当 POSIX 路径解析，
-`D:\Redis\redis.conf` 会变成 `/Redis/D:\Redis\redis.conf` 然后报
-`Fatal error, can't open config file`。用相对文件名 + cwd 就正常。
+为什么：msys2 版把参数当 POSIX 路径解析，`D:\Redis\redis.conf` 会变成
+`/Redis/D:\Redis\redis.conf`，启动报 `Fatal error, can't open config file`。
 
-验证：
+### 开机自启怎么挂的（不需要管理员）
 
-```powershell
-D:\Redis\redis-cli.exe -h 127.0.0.1 -p 6379 ping     # PONG
+试过 `Register-ScheduledTask` / `schtasks` → **Access denied**（要管理员）。
+改用**启动文件夹**，普通用户就能生效：
+
+```
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\EEL-Redis.cmd
+  → powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden
+      -File ...\eel-replica\scripts\start_redis.ps1
+```
+
+`start_redis.ps1` 是**幂等**的：先 PING，在跑就跳过；不在跑才启动，并等最多 6 秒确认。
+日志写在 `D:\Redis\autostart.log`。
+
+实测：
+
+```
+01:14:29 启动成功        ← 手动 Stop-Process 后跑脚本
+01:14:42 已在运行，跳过   ← 幂等路径
+01:14:51 启动成功        ← 再杀一次，从启动项冷启动
 ```
 
 ## 代码接入点
@@ -62,7 +78,7 @@ TTL(秒): 3595
 TieredMemory 也验过：5 轮 → L2 里 5 个 `turn-*` 键，L1 只剩 4 行、184 tokens
 （全文 230），逐轮降级成引用行。
 
-## 两个踩到的坑（都已修）
+## 三个踩到的坑（都已修）
 
 ### 1. `KEYS probe:` 在 Redis 里是精确匹配
 
@@ -79,6 +95,12 @@ if not any(ch in glob for ch in "*?["):
 
 加 pattern 参数时只改了 Redis 那份，文件版还是无参 → `TypeError`。
 两份实现必须同签名，否则"能跑但换后端就崩"。
+
+### 3. PowerShell 5.1 按 ANSI 读无 BOM 脚本
+
+`start_redis.ps1` 里有中文注释+字符串，无 BOM 时 5.1 按 ANSI 解码，
+中文变乱码导致引号不配对，报 `The string is missing the terminator`。
+**写 .ps1 给 5.1 跑时存成 UTF-8 with BOM。**
 
 ## 降级行为（刻意设计）
 
