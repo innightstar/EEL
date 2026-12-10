@@ -282,6 +282,10 @@ def main() -> int:
               send_mode="never" if args.dry_run else args.send,
               media_dir=data_dir / "media",
               vision_config=VisionConfig.from_env())
+    _vision = bot.vision_config
+    print("视觉端点：" + (
+        f"{_vision.model} @ {_vision.base_url}"
+        if getattr(_vision, "ready", False) else "未配置（图片只给路径）"))
     print(f"发送策略：{bot.send_mode}"
           + ("（桥不发送，等 agent 自己发）" if bot.send_mode == "never" else ""))
     if args.dry_run:

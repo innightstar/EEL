@@ -80,7 +80,7 @@ def describe(path: Path | str, config: VisionConfig,
                 "url": f"data:image/{suffix};base64,"
                        f"{base64.b64encode(data).decode()}"}},
         ]}],
-        "max_tokens": 300,
+        "max_tokens": 900,
     }
     url = config.base_url.rstrip("/") + "/chat/completions"
     req = urllib.request.Request(
@@ -98,10 +98,23 @@ def describe(path: Path | str, config: VisionConfig,
     choices = body.get("choices") or []
     if not choices:
         raise RuntimeError(f"视觉端点没有返回 choices：{str(body)[:160]}")
-    content = (choices[0].get("message") or {}).get("content")
+    message = choices[0].get("message") or {}
+    content = message.get("content")
     text = content if isinstance(content, str) else json.dumps(
         content, ensure_ascii=False)
-    return (text or "").strip()
+    text = (text or "").strip()
+    if text:
+        return text
+
+    # 正文空而推理非空：DeepSeek 这类模型会先把 token 花在 reasoning 上。
+    # 不能返回空串（上层会当成"没描述"静默丢掉），要么取推理里的结论，要么明确报错。
+    reasoning = str(message.get("reasoning_content") or "").strip()
+    if reasoning:
+        tail = reasoning.splitlines()[-3:]
+        summary = " ".join(line.strip() for line in tail if line.strip())
+        if summary:
+            return summary[:600]
+    raise RuntimeError("视觉端点只返回了推理，没有正文（可提高 max_tokens）")
 
 
 def annotate(segments: list[dict], config: VisionConfig) -> list[str]:
