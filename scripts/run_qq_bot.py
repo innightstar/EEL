@@ -116,6 +116,8 @@ def main() -> int:
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
                     help="单条消息的 DSH 运行超时（秒）")
+    ap.add_argument("--acp-patch", default=str(ROOT / "specs" / "acp-image.patch.yml"),
+                    help="覆盖 acp profile（让模型声明图片输入）")
     ap.add_argument("--amend", choices=("on", "off"), default="on",
                     help="开放设定层：/amend 改宪法，/revert 回退（默认开）")
     ap.add_argument("--amend-cooldown", type=int, default=600,
@@ -157,7 +159,9 @@ def main() -> int:
         print("离线模式：回复用回声，不调模型")
         session_factory = make_session_factory(data_dir, call)
     elif args.backend == "acp":
-        server = AcpServer(init_timeout=90)
+        server = AcpServer(init_timeout=90, patch=args.acp_patch or None)
+        print(f"ACP 图片能力：{'支持' if server.image_supported else '不支持'}"
+              f"（patch={args.acp_patch or '无'}）")
         sessions = AcpSessions(server, data_dir / "acp")
         hot = make_hot(data_dir / "hot.jsonl", backend=args.hot_backend)
         adversary = None

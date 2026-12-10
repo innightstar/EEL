@@ -1,0 +1,10 @@
+# 让 acp profile 用声明了图片输入的模型
+#
+# 默认的 acp profile 写死 `provider: deepseek-official, model: deepseek-v4-flash`。
+# 这个 model id 不在 DSH 的模型目录里（目录里叫 deepseek-flash），所以
+# resolveModelInfo 拿不到 inputModalities，initialize 只能报 image: false。
+# 换成 deepseek-flash 后，ACP 会声明 image: true，并接受内联图片 prompt。
+- id: acp
+  config:
+    provider: deepseek-official
+    model: deepseek-flash

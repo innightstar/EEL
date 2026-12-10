@@ -36,6 +36,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 import os
@@ -81,7 +82,17 @@ class AcpServer:
     """一个常驻 ACP 进程。线程安全：prompt 串行（协议本身也是一次一条）。"""
 
     def __init__(self, bin_path: str | Path | None = None,
-                 profile: str = "acp", init_timeout: float = 60.0) -> None:
+                 profile: str = "acp", init_timeout: float = 60.0,
+                 patch: str | Path | None = None) -> None:
+        self.patch = str(patch) if patch else ""
+        self.model_hint = ""
+        if self.patch and Path(self.patch).exists():
+            import re
+
+            text = Path(self.patch).read_text(encoding="utf-8")
+            found = re.search(r"^\s*model:\s*(\S+)\s*$", text, re.M)
+            self.model_hint = found.group(1) if found else ""
+        self.model_value = ""          # 目标模型在 configOptions 里的原始 value
         self.bin_path = str(bin_path or (Path(INSTALL) / "lib" / "bin.js"))
         self.profile = profile
         self._lock = threading.Lock()
@@ -93,14 +104,21 @@ class AcpServer:
         env = dict(os.environ)
         env["ELECTRON_RUN_AS_NODE"] = "1"
         self.home = tempfile.mkdtemp(prefix="acp-home-")
+        cmd = [EXE, self.bin_path, "--profile", profile]
+        if self.patch:
+            # 覆盖 acp profile 的 provider/model（默认模型不在目录里，报 image:false）
+            cmd += ["--patch", self.patch]
         self.proc = subprocess.Popen(
-            [EXE, self.bin_path, "--profile", profile],
+            cmd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8",
             errors="replace", bufsize=1, env=env, cwd=self.home)
         threading.Thread(target=self._pump_stdout, daemon=True).start()
         threading.Thread(target=self._pump_stderr, daemon=True).start()
         self.ready = self._initialize(init_timeout)
+        caps = ((self.ready or {}).get("agentCapabilities") or {}).get(
+            "promptCapabilities") or {}
+        self.image_supported = bool(caps.get("image"))
 
     # ---- I/O ----
     def _pump_stdout(self) -> None:
@@ -188,7 +206,38 @@ class AcpServer:
         session_id = str(result.get("sessionId") or "")
         if not session_id:
             raise RuntimeError(f"session/new 没给 sessionId：{result}")
+        self._pin_model(session_id, result)
         return session_id
+
+    def _pin_model(self, session_id: str, session_result: dict[str, Any]) -> None:
+        """把会话的模型钉到 patch 指定的那个。
+
+        只改 profile 配置不够：`session/new` 会用别处保存的默认模型
+        （实测仍是 deepseek-v4-flash），图片 prompt 照样被拒。
+        """
+        hint = getattr(self, "model_hint", "")
+        if not hint:
+            return
+        for option in session_result.get("configOptions") or []:
+            if option.get("id") != "model":
+                continue
+            current = str(option.get("currentValue") or "")
+            if hint in current:
+                return                      # 已经是目标模型
+            for group in option.get("options") or []:
+                for item in group.get("options") or []:
+                    value = str(item.get("value") or "")
+                    if hint not in value:
+                        continue
+                    self.model_value = value
+                    try:
+                        self.call("session/set_config_option",
+                                  {"sessionId": session_id,
+                                   "configId": "model", "value": value},
+                                  timeout=60)
+                    except Exception as exc:
+                        print(f"[模型] 切换失败（{value}）：{exc}", flush=True)
+                    return
 
     def resume(self, session_id: str, cwd: str | Path) -> bool:
         """把磁盘上持久化的会话接回这个进程。接不回来返回 False，由调用方新建。
@@ -197,24 +246,39 @@ class AcpServer:
         而不是拿别的调用去猜（服务端对未知会话不一定报错）。
         """
         try:
-            self.call("session/resume",
-                      {"sessionId": session_id, "cwd": str(cwd),
-                       "mcpServers": []}, timeout=60)
-            return True
+            result = self.call("session/resume",
+                               {"sessionId": session_id, "cwd": str(cwd),
+                                "mcpServers": []}, timeout=60)
         except Exception:
             return False
+        # 续接的会话保留它自己的模型；不重新钉的话，图片 prompt 照样被拒
+        self._pin_model(session_id, result or {})
+        return True
 
     def prompt(self, session_id: str, text: str,
-               timeout: float = 300.0) -> PromptResult:
-        """发一条 prompt，收齐流式更新，返回最终文本。"""
+               timeout: float = 300.0,
+               images: list[Path] | None = None) -> PromptResult:
+        """发一条 prompt，收齐流式更新，返回最终文本。
+
+        `images` 走 ACP 原生内联图片（需要 initialize 声明 image: true）。
+        没声明时由调用方决定降级，这里不偷偷丢。
+        """
         started = time.time()
         chunks: list[str] = []
         thoughts: list[str] = []
         used = 0
         stop = ""
+        blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        for path in images or []:
+            data = Path(path).read_bytes()
+            mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg",
+                    "png": "image/png", "webp": "image/webp",
+                    "gif": "image/gif"}.get(Path(path).suffix.lstrip(".").lower(),
+                                            "image/png")
+            blocks.append({"type": "image", "mimeType": mime,
+                           "data": base64.b64encode(data).decode()})
         sent = {"jsonrpc": "2.0", "id": self._bump(), "method": "session/prompt",
-                "params": {"sessionId": session_id,
-                           "prompt": [{"type": "text", "text": text}]}}
+                "params": {"sessionId": session_id, "prompt": blocks}}
         rid = sent["id"]
         waiter: Queue = Queue()
         self._pending[rid] = waiter
@@ -365,9 +429,11 @@ class AcpSessions:
     def _current_model(self, session_id: str) -> str:
         return ""     # 空值 = 保持当前；探活只需要不出错
 
-    def ask(self, bucket: str, text: str, timeout: float = 300.0) -> PromptResult:
+    def ask(self, bucket: str, text: str, timeout: float = 300.0,
+            images: list[Path] | None = None) -> PromptResult:
         session_id = self.session_for(bucket)
-        return self.server.prompt(session_id, text, timeout=timeout)
+        return self.server.prompt(session_id, text, timeout=timeout,
+                                  images=images)
 
 
 class AcpBackedChat:
@@ -404,7 +470,18 @@ class AcpBackedChat:
         prompt = for_agent(text)
         if self.persona is not None:
             prompt = self.persona.prompt_block() + "\n\n" + prompt
-        result = self.sessions.ask(self.bucket, prompt, timeout=self.timeout)
+        # 原生图片：ACP 声明支持时才传，否则用文字描述（已在消息段里）
+        images: list[Path] = []
+        server = getattr(self.sessions, "server", None)
+        if getattr(server, "image_supported", False):
+            for segment in getattr(text, "segments", []) or []:
+                if segment.get("type") != "image":
+                    continue
+                local = (segment.get("data") or {}).get("local")
+                if local:
+                    images.append(Path(local))
+        result = self.sessions.ask(self.bucket, prompt, timeout=self.timeout,
+                                   images=images)
 
         violations = self.persona.audit(result.text) if self.persona else []
         record = {"ask": raw_text, **result.to_dict(),

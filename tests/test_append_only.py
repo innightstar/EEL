@@ -9,7 +9,7 @@ from eel.acpclient import AcpBackedChat  # noqa: E402
 
 
 class _Sessions:
-    def ask(self, bucket, text, timeout=0):
+    def ask(self, bucket, text, timeout=0, images=None):
         class R:
             ok = True
             text = "x"

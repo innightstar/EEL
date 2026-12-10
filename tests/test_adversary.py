@@ -80,7 +80,7 @@ class _Sessions:
     def __init__(self):
         self.calls = []
 
-    def ask(self, bucket, text, timeout=0):
+    def ask(self, bucket, text, timeout=0, images=None):
         self.calls.append(text)
         revised = "重写" in text
 

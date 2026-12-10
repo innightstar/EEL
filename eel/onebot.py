@@ -225,7 +225,13 @@ class Bot:
             out = session.say(incoming)
             reply = out["reply"] if isinstance(out, dict) else str(out)
         except Exception as exc:              # 会话语义崩了，不能把 QQ 那边堵死
+            import traceback
+
             self.errors.append(f"{type(exc).__name__}: {exc}")
+            # 不打印就查不到问题——只在内存里记一笔等于没记
+            print(f"[异常] 会话处理失败：{type(exc).__name__}: {exc}",
+                  flush=True)
+            traceback.print_exc()
             reply = "（内部错误，已记录）"
 
         # 发送策略
