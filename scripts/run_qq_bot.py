@@ -59,6 +59,7 @@ from eel.adversary import Adversary  # noqa: E402
 from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
+from eel.vision import VisionConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
 
@@ -279,7 +280,8 @@ def main() -> int:
     bot = Bot(client, session_factory, allowlist=allow,
               notify_denied=args.notify_denied,
               send_mode="never" if args.dry_run else args.send,
-              media_dir=data_dir / "media")
+              media_dir=data_dir / "media",
+              vision_config=VisionConfig.from_env())
     print(f"发送策略：{bot.send_mode}"
           + ("（桥不发送，等 agent 自己发）" if bot.send_mode == "never" else ""))
     if args.dry_run:

@@ -177,6 +177,7 @@ class Bot:
     #   always —— 桥总是发（默认老行为）
     send_mode: str = "auto"
     media_dir: Path | None = None    # 图片/文件落到这里，agent 才能本地读取
+    vision_config: Any = None         # 配了视觉端点就把图片转成描述
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
@@ -217,6 +218,7 @@ class Bot:
 
         if self.media_dir is not None:
             self._cache_media(incoming)
+            self._describe_media(incoming)
         session = self.session_for(incoming)
         try:
             # 传整个 Incoming：会话才知道谁发的、带没带图
@@ -285,6 +287,20 @@ class Bot:
                     self.errors.append(f"图片下载失败：{exc}")
                     continue
             data["local"] = str(target)
+
+    def _describe_media(self, incoming: Incoming) -> None:
+        """把图片描述写进消息段，供渲染时一并给 agent。
+
+        视觉端点没配就跳过；调用失败只记一笔，不让图片把对话卡住。
+        """
+        if self.vision_config is None or not getattr(
+                self.vision_config, "ready", False):
+            return
+        from .vision import annotate
+
+        for note in annotate(incoming.segments, self.vision_config):
+            incoming.segments.append({"type": "text",
+                                      "data": {"text": f"[图片内容] {note}"}})
 
     def stats(self) -> dict[str, Any]:
         return {"handled": self.handled, "skipped": self.skipped,
