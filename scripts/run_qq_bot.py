@@ -56,6 +56,8 @@ from eel.evolve import Evolver  # noqa: E402
 from eel.evolve_chat import EvolveBridge  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
 from eel.adversary import Adversary  # noqa: E402
+from eel.amend import AmendGate  # noqa: E402
+from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
@@ -113,6 +115,10 @@ def main() -> int:
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
                     help="单条消息的 DSH 运行超时（秒）")
+    ap.add_argument("--amend", choices=("on", "off"), default="on",
+                    help="开放设定层：/amend 改宪法，/revert 回退（默认开）")
+    ap.add_argument("--amend-cooldown", type=int, default=600,
+                    help="两次修正之间的最小间隔（秒）")
     ap.add_argument("--evolve", choices=("on", "off"), default="on",
                     help="自进化：允许 /evolve 让 agent 改 EEL（副本+测试+落地）")
     ap.add_argument("--evolve-timeout", type=int, default=900,
@@ -196,9 +202,31 @@ def main() -> int:
         else:
             print("自进化：关")
 
+        # 修正案闸门：监管层也开放，但只增不减 + 双裁判 + 冷却 + 快照
+        amend_bridge = revert_bridge = None
+        if args.amend == "on":
+            from integrations.deepseek import make_caller
+
+            judge = make_caller()
+            gate = AmendGate(ROOT,
+                             python=sys.executable,
+                             reviewers=2,
+                             cooldown_s=args.amend_cooldown,
+                             review_call=judge)
+            amend_bridge = AmendBridge(gate, server, ROOT,
+                                       timeout=args.evolve_timeout)
+            revert_bridge = RevertBridge(gate)
+            print(f"修正案：开（双裁判 + 冷却 {args.amend_cooldown}s + 快照）")
+        else:
+            print("修正案：关（设定层只读）")
+
         def guarded_factory(incoming):
-            if evolve_bridge is not None and evolve_bridge.matches(
-                    incoming.text):
+            text = incoming.text
+            if revert_bridge is not None and revert_bridge.matches(text):
+                return revert_bridge
+            if amend_bridge is not None and amend_bridge.matches(text):
+                return amend_bridge
+            if evolve_bridge is not None and evolve_bridge.matches(text):
                 return evolve_bridge
             return acp_factory(incoming)
 
