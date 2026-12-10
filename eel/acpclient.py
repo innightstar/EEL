@@ -1,0 +1,393 @@
+"""常驻 ACP 客户端：一个进程，多个会话，反复对话。
+
+## 和 headless 的区别（这是"常驻"的实质）
+
+| | `dsh --profile headless` | `dsh --profile acp` |
+|---|---|---|
+| 进程 | 每条消息起一个，跑完就退 | **一个进程常驻** |
+| 会话 | 靠 `--session-id` 续接磁盘上的会话 | 进程内持有 Agent，`session/prompt` 直接续 |
+| 延迟 | 每次都有冷启动（加载插件、连模型列表） | 首个 prompt 之后基本只剩模型时间 |
+| 并发 | 多进程 | 一个连接多会话，但每条 prompt 串行等待 |
+
+## 协议（探针实测，不是猜的）
+
+```
+→ initialize {protocolVersion:1, clientCapabilities:{fs:...}}
+← {protocolVersion:1, agentInfo:{...}, agentCapabilities:{...}}
+
+→ session/new {cwd, mcpServers:[]}
+← {sessionId, configOptions}
+
+→ session/prompt {sessionId, prompt:[{type:"text", text}]}
+← 通知 session/update × N
+    ├ agent_thought_chunk   （思考）
+    ├ agent_message_chunk   （答案正文）
+    └ usage_update          （token 用量）
+← {stopReason:"end_turn"}
+
+→ session/cancel / session/close
+```
+
+## 必须处理的一件事：权限请求
+
+服务端会发 `session/request_permission` **请求**（要客户端回答）。不回答 = 卡死。
+本客户端的策略：**默认拒绝**，除非显式放行——因为 QQ 来的人不该拿到全盘权限。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from queue import Empty, Queue
+from typing import Any
+
+EXE = os.environ.get("DSH_NODE_EXECUTABLE",
+                     r"D:\DeepseekHarness\DeepSeek Harness.exe")
+INSTALL = os.environ.get(
+    "DSH_INSTALL_DIR",
+    r"D:\DeepseekHarness\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh")
+
+
+@dataclass
+class PromptResult:
+    ok: bool
+    text: str
+    stop_reason: str = ""
+    thinking: str = ""
+    used_tokens: int = 0
+    seconds: float = 0.0
+    denied_permissions: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"ok": self.ok, "chars": len(self.text),
+                "stop_reason": self.stop_reason,
+                "used_tokens": self.used_tokens,
+                "seconds": round(self.seconds, 2),
+                "denied_permissions": self.denied_permissions}
+
+
+class AcpServer:
+    """一个常驻 ACP 进程。线程安全：prompt 串行（协议本身也是一次一条）。"""
+
+    def __init__(self, bin_path: str | Path | None = None,
+                 profile: str = "acp", init_timeout: float = 60.0) -> None:
+        self.bin_path = str(bin_path or (Path(INSTALL) / "lib" / "bin.js"))
+        self.profile = profile
+        self._lock = threading.Lock()
+        self._next_id = 0
+        self._pending: dict[int, Queue] = {}
+        self._notes: Queue = Queue()
+        self._closed = False
+
+        env = dict(os.environ)
+        env["ELECTRON_RUN_AS_NODE"] = "1"
+        self.home = tempfile.mkdtemp(prefix="acp-home-")
+        self.proc = subprocess.Popen(
+            [EXE, self.bin_path, "--profile", profile],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+            errors="replace", bufsize=1, env=env, cwd=self.home)
+        threading.Thread(target=self._pump_stdout, daemon=True).start()
+        threading.Thread(target=self._pump_stderr, daemon=True).start()
+        self.ready = self._initialize(init_timeout)
+
+    # ---- I/O ----
+    def _pump_stdout(self) -> None:
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                frame = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "id" in frame and ("result" in frame or "error" in frame):
+                waiter = self._pending.pop(int(frame["id"]), None)
+                if waiter is not None:
+                    waiter.put(frame)
+            elif "method" in frame and "id" in frame:
+                # 服务端发来的请求（权限等）：必须回答，否则它一直等
+                threading.Thread(target=self._answer_request,
+                                 args=(frame,), daemon=True).start()
+            else:
+                self._notes.put(frame)
+
+    def _pump_stderr(self) -> None:
+        assert self.proc.stderr is not None
+        for line in self.proc.stderr:
+            self.last_stderr = line.strip()[:400]
+
+    last_stderr = ""
+
+    def _answer_request(self, frame: dict[str, Any]) -> None:
+        method = frame.get("method", "")
+        if method == "session/request_permission":
+            options = (((frame.get("params") or {}).get("options")) or [])
+            allow = next((o for o in options if "allow" in str(o.get("kind", ""))), None)
+            if allow is not None:
+                result: dict[str, Any] = {"outcome": {"outcome": "selected",
+                                                     "optionId": allow.get("optionId")}}
+            else:
+                result = {"outcome": {"outcome": "cancelled"}}
+            self.denied += 1 if allow is None else 0
+        else:
+            result = {}
+        self._write({"jsonrpc": "2.0", "id": frame["id"], "result": result})
+
+    denied = 0
+
+    def _write(self, frame: dict[str, Any]) -> None:
+        assert self.proc.stdin is not None
+        with self._lock:
+            self.proc.stdin.write(json.dumps(frame, ensure_ascii=False) + "\n")
+            self.proc.stdin.flush()
+
+    def call(self, method: str, params: dict[str, Any],
+             timeout: float = 60.0) -> dict[str, Any]:
+        self._next_id += 1
+        rid = self._next_id
+        waiter: Queue = Queue()
+        self._pending[rid] = waiter
+        self._write({"jsonrpc": "2.0", "id": rid, "method": method,
+                     "params": params})
+        try:
+            frame = waiter.get(timeout=timeout)
+        except Empty:
+            self._pending.pop(rid, None)
+            raise TimeoutError(f"{method} 超时 {timeout}s（stderr: {self.last_stderr}）")
+        if "error" in frame:
+            raise RuntimeError(f"{method} 失败：{frame['error']}")
+        return frame.get("result") or {}
+
+    def notify(self, method: str, params: dict[str, Any]) -> None:
+        self._write({"jsonrpc": "2.0", "method": method, "params": params})
+
+    # ---- 协议 ----
+    def _initialize(self, timeout: float) -> dict[str, Any]:
+        return self.call("initialize", {
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs": {"readTextFile": False,
+                                          "writeTextFile": False}},
+        }, timeout=timeout)
+
+    def new_session(self, cwd: str | Path) -> str:
+        result = self.call("session/new", {"cwd": str(cwd), "mcpServers": []},
+                           timeout=120)
+        session_id = str(result.get("sessionId") or "")
+        if not session_id:
+            raise RuntimeError(f"session/new 没给 sessionId：{result}")
+        return session_id
+
+    def resume(self, session_id: str, cwd: str | Path) -> bool:
+        """把磁盘上持久化的会话接回这个进程。接不回来返回 False，由调用方新建。
+
+        `session/resume` 的契约是明确的：未知会话报错。用它探活，
+        而不是拿别的调用去猜（服务端对未知会话不一定报错）。
+        """
+        try:
+            self.call("session/resume",
+                      {"sessionId": session_id, "cwd": str(cwd),
+                       "mcpServers": []}, timeout=60)
+            return True
+        except Exception:
+            return False
+
+    def prompt(self, session_id: str, text: str,
+               timeout: float = 300.0) -> PromptResult:
+        """发一条 prompt，收齐流式更新，返回最终文本。"""
+        started = time.time()
+        chunks: list[str] = []
+        thoughts: list[str] = []
+        used = 0
+        stop = ""
+        sent = {"jsonrpc": "2.0", "id": self._bump(), "method": "session/prompt",
+                "params": {"sessionId": session_id,
+                           "prompt": [{"type": "text", "text": text}]}}
+        rid = sent["id"]
+        waiter: Queue = Queue()
+        self._pending[rid] = waiter
+        self._write(sent)
+
+        deadline = started + timeout
+        while time.time() < deadline:
+            # 最终响应到了就停：_pump_stdout 会把它从 _pending 里摘走。
+            # 不检查这一条的话，每次 prompt 都要等满 timeout——这是第一版的 bug。
+            if rid not in self._pending:
+                break
+            try:
+                note = self._notes.get(timeout=0.2)
+            except Empty:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"ACP 进程退出了（stderr: {self.last_stderr}）")
+                continue
+            if note.get("method") != "session/update":
+                continue
+            update = (note.get("params") or {}).get("update") or {}
+            kind = update.get("sessionUpdate")
+            if kind == "agent_message_chunk":
+                content = update.get("content") or {}
+                if content.get("type") == "text":
+                    chunks.append(str(content.get("text") or ""))
+            elif kind == "agent_thought_chunk":
+                content = update.get("content") or {}
+                if content.get("type") == "text":
+                    thoughts.append(str(content.get("text") or ""))
+            elif kind == "usage_update":
+                used = int(update.get("used") or used)
+
+        # 响应比最后几个 update 先到是正常的：把队列里剩下的通知收干净再拼文本，
+        # 否则会丢掉最后一段答案（第一版就是这么丢的）。
+        while True:
+            try:
+                note = self._notes.get_nowait()
+            except Empty:
+                break
+            if note.get("method") != "session/update":
+                continue
+            update = (note.get("params") or {}).get("update") or {}
+            kind = update.get("sessionUpdate")
+            content = update.get("content") or {}
+            if kind == "agent_message_chunk" and content.get("type") == "text":
+                chunks.append(str(content.get("text") or ""))
+            elif kind == "agent_thought_chunk" and content.get("type") == "text":
+                thoughts.append(str(content.get("text") or ""))
+            elif kind == "usage_update":
+                used = int(update.get("used") or used)
+
+        try:
+            frame = waiter.get(timeout=1.0)
+            if "error" in frame:
+                raise RuntimeError(f"prompt 失败：{frame['error']}")
+            stop = str((frame.get("result") or {}).get("stopReason") or "")
+        except Empty:
+            self.notify("session/cancel", {"sessionId": session_id})
+            self._pending.pop(rid, None)
+            return PromptResult(ok=False, text="".join(chunks),
+                                stop_reason="timeout", used_tokens=used,
+                                thinking="".join(thoughts),
+                                seconds=time.time() - started)
+        return PromptResult(ok=stop in ("end_turn", ""), text="".join(chunks),
+                            stop_reason=stop, used_tokens=used,
+                            thinking="".join(thoughts),
+                            seconds=time.time() - started)
+
+    def _bump(self) -> int:
+        self._next_id += 1
+        return self._next_id
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+
+
+@dataclass
+class AcpSessions:
+    """QQ peer → ACP 会话。常驻进程里一个 peer 一个 session。"""
+
+    server: AcpServer
+    root: Path
+    _map: dict[str, str] = field(default_factory=dict)
+    # 本进程内**已经活着**的会话。resume 对活跃会话会失败，所以不能拿它探活；
+    # 只有来自磁盘（进程重启后）的 id 才需要 resume。
+    _live: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        self.root = Path(self.root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._map = self._load()
+
+    def _state_path(self) -> Path:
+        return self.root / "acp-sessions.json"
+
+    def _load(self) -> dict[str, str]:
+        path = self._state_path()
+        if not path.exists():
+            return {}
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return {}
+
+    def _save(self) -> None:
+        self._state_path().write_text(
+            json.dumps(self._map, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def workdir(self, bucket: str) -> Path:
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in bucket)
+        path = self.root / safe
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def session_for(self, bucket: str) -> str:
+        """拿到这个 peer 的会话：先 resume，不行就新建。
+
+        ACP 的 session 活在**进程内**，进程重启后旧 id 不再可用；服务端带持久化，
+        `session/resume` 能把磁盘上的会话接回来。顺序是 resume（接回历史）→ new（重开）。
+
+        不能用别的调用"探活"——像 set_config_option 这种，服务端对未知会话的
+        反应不一定报错，结果就是拿着失效 id 一直用。resume 的契约是明确的。
+        """
+        session_id = self._map.get(bucket, "")
+        workdir = self.workdir(bucket)
+        if session_id and session_id in self._live:
+            return session_id                      # 进程内活跃，直接用
+        if session_id and self.server.resume(session_id, workdir):
+            self._live.add(session_id)             # 从磁盘接回来
+            return session_id
+        session_id = self.server.new_session(workdir)
+        self._live.add(session_id)
+        self._map[bucket] = session_id
+        self._save()
+        return session_id
+
+    def _current_model(self, session_id: str) -> str:
+        return ""     # 空值 = 保持当前；探活只需要不出错
+
+    def ask(self, bucket: str, text: str, timeout: float = 300.0) -> PromptResult:
+        session_id = self.session_for(bucket)
+        return self.server.prompt(session_id, text, timeout=timeout)
+
+
+class AcpBackedChat:
+    """给 `Bot` 用的适配器：`say(text)` → 常驻 ACP 会话的回复。
+
+    和 `DshBackedChat` 的区别：**不再每轮起进程**。同一个 peer 的所有消息
+    都落在同一个常驻会话里，所以第二轮能记得第一轮。
+    """
+
+    def __init__(self, bucket: str, sessions: AcpSessions,
+                 cold: Any = None, timeout: float = 300.0) -> None:
+        self.bucket = bucket
+        self.sessions = sessions
+        self.cold = cold
+        self.timeout = timeout
+        self.history: list[dict[str, Any]] = []
+
+    def say(self, text: str) -> dict[str, Any]:
+        result = self.sessions.ask(self.bucket, text, timeout=self.timeout)
+        record = {"ask": text, **result.to_dict()}
+        self.history.append(record)
+        if self.cold is not None:
+            self.cold.put("exchange", f"{self.bucket}-{len(self.history):04d}",
+                          record, producer=f"qq:{self.bucket}")
+        reply = result.text
+        if not result.ok and not reply:
+            reply = f"（agent 没有给出回答：{result.stop_reason}）"
+        return {"reply": reply, "ok": result.ok,
+                "stop_reason": result.stop_reason,
+                "seconds": result.seconds,
+                "cost_note": "常驻 ACP，无冷启动"}

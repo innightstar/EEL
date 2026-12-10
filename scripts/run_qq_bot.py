@@ -32,7 +32,8 @@ QQ 消息 → NapCat → HTTP 上报 → 本脚本 → ChatSession.say()
 
 | 后端 | 回复由谁产生 | 适合 |
 |---|---|---|
-| **`dsh`（默认）** | `dsh --profile headless` 跑完整 DSH agent（有工具/沙箱） | 真做事：查资料、跑命令、改文件 |
+| **`acp`（默认）** | 常驻 `dsh --profile acp`，多会话、无冷启动 | 真做事，且要连续对话 |
+| `dsh` | `dsh --profile headless`，**每条消息起一个进程** | 一次性任务（慢，但互不影响） |
 | `eel` | EEL 自己的 `ChatSession`（单次模型调用 + 分级记忆） | 纯聊天、省钱、快速验证记忆 |
 
 `dsh` 后端每个 peer 有固定工作目录——DSH 采纳既有会话时**要求 cwd 一致**，
@@ -48,6 +49,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from eel.allowlist import AllowList  # noqa: E402
+from eel.acpclient import AcpBackedChat, AcpServer, AcpSessions  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
 from eel.dshbridge import DshBackedChat, DshRunner, PeerSessions  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig  # noqa: E402
@@ -99,8 +101,8 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8080,
                     help="本脚本接收上报的端口")
     ap.add_argument("--data-dir", default=str(ROOT / "runs" / "qq-bot"))
-    ap.add_argument("--backend", choices=("dsh", "eel"), default="dsh",
-                    help="dsh=完整 DSH agent（默认）；eel=只调模型")
+    ap.add_argument("--backend", choices=("acp", "dsh", "eel"), default="acp",
+                    help="acp=常驻 DSH（默认）；dsh=每条起一个进程；eel=只调模型")
     ap.add_argument("--permission-mode", default="workspace-write",
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
@@ -124,6 +126,27 @@ def main() -> int:
         call = echo
         print("离线模式：回复用回声，不调模型")
         session_factory = make_session_factory(data_dir, call)
+    elif args.backend == "acp":
+        server = AcpServer(init_timeout=90)
+        sessions = AcpSessions(server, data_dir / "acp")
+
+        def cold_for(bucket: str):
+            return Workspace(data_dir / "cold" / bucket)
+
+        cache: dict[str, AcpBackedChat] = {}
+
+        def acp_factory(incoming):
+            bucket = f"{incoming.scope}-{incoming.peer_id}"
+            if bucket not in cache:
+                cache[bucket] = AcpBackedChat(bucket, sessions,
+                                              cold_for(bucket),
+                                              timeout=args.agent_timeout)
+            return cache[bucket]
+
+        session_factory = acp_factory
+        print("后端：常驻 ACP（一个 DSH 进程，多会话，无冷启动）")
+        print(f"  会话表：{data_dir / 'acp' / 'acp-sessions.json'}")
+        print(f"  单条超时：{args.agent_timeout}s")
     elif args.backend == "dsh":
         runner = DshRunner(timeout=args.agent_timeout,
                            permission_mode=args.permission_mode,
