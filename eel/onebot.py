@@ -55,6 +55,7 @@ class Incoming:
     # 谁发的：群名片优先，其次昵称。没有它就分不清群里是谁在说话。
     sender_name: str = ""
     segments: list[dict[str, Any]] = field(default_factory=list)
+    gate: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_self(self) -> bool:
@@ -178,6 +179,7 @@ class Bot:
     send_mode: str = "auto"
     media_dir: Path | None = None    # 图片/文件落到这里，agent 才能本地读取
     vision_config: Any = None         # 配了视觉端点就把图片转成描述
+    gate: Any = None                  # 群聊门控：判断要不要回应
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
@@ -185,6 +187,7 @@ class Bot:
     sent_calls: int = 0
     duplicates: int = 0
     errors: list[str] = field(default_factory=list)
+    skipped_texts: list[str] = field(default_factory=list)
 
     def handle(self, event: dict[str, Any]) -> dict[str, Any]:
         incoming = parse_event(event)
@@ -215,6 +218,19 @@ class Bot:
             return {"ok": True, "skipped": "empty text"}
         print(f"[收到] {incoming.scope} {incoming.peer_id} "
               f"mid={incoming.message_id} len={len(incoming.text)}", flush=True)
+
+        # 群聊门控：先判断"要不要回"，再决定"要不要思考"。
+        # 放在媒体下载之前——不回的消息连图都不用下。
+        if self.gate is not None and incoming.scope == "group":
+            decision = self.gate.decide(incoming)
+            print(f"[门控] {'回' if decision.respond else '不回'}"
+                  f" trigger={decision.trigger} {decision.reason}", flush=True)
+            if not decision.respond:
+                self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
+                self.skipped_texts.append(incoming.text)
+                return {"ok": True, "reply": "", "skipped": "no-reply",
+                        "gate": decision.to_dict()}
+            incoming.gate = decision.to_dict()
 
         if self.media_dir is not None:
             self._cache_media(incoming)

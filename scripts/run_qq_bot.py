@@ -59,6 +59,7 @@ from eel.adversary import Adversary  # noqa: E402
 from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
+from eel.gate import Gate  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.vision import VisionConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
@@ -119,6 +120,11 @@ def main() -> int:
                     help="单条消息的 DSH 运行超时（秒）")
     ap.add_argument("--acp-patch", default=str(ROOT / "specs" / "acp-image.patch.yml"),
                     help="覆盖 acp profile（让模型声明图片输入）")
+    ap.add_argument("--group-gate", choices=("off", "mention", "semantic"),
+                    default="semantic",
+                    help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
+    ap.add_argument("--gate-name", default="鲸鱼娘",
+                    help="门控里用的 bot 名字")
     ap.add_argument("--memory", choices=("on", "off"), default="on",
                     help="记忆：每轮评估并落盘（L3 jsonl + L2 Redis 镜像）")
     ap.add_argument("--amend", choices=("on", "off"), default="on",
@@ -297,7 +303,17 @@ def main() -> int:
         print(f"⚠ 连不上桥：{exc}")
         print("  仍然启动上报接收器；装好 NapCat 后它就能工作。")
 
-    bot = Bot(client, session_factory, allowlist=allow,
+    gate = None
+    if args.group_gate != "off":
+        from integrations.deepseek import make_caller
+
+        gate = Gate(mode=args.group_gate, call=make_caller(),
+                    bot_name=args.gate_name)
+        print(f"群聊门控：{args.group_gate}（@{args.gate_name} 直接回）")
+    else:
+        print("群聊门控：关（群消息都回）")
+
+    bot = Bot(client, session_factory, allowlist=allow, gate=gate,
               notify_denied=args.notify_denied,
               send_mode="never" if args.dry_run else args.send,
               media_dir=data_dir / "media",
