@@ -1,0 +1,214 @@
+"""OneBot v11 适配器：把 EEL 的分级记忆会话接到 QQ（或任何 OneBot 实现）。
+
+## 为什么是 OneBot
+
+QQ 本身没有公开的 bot API。社区的标准做法是装一个**桥**（NapCat / LLOneBot /
+go-cqhttp），把已登录的 QQ 客户端暴露成 **OneBot v11** 协议——HTTP 接收事件、
+HTTP 调接口发消息。所以「接入 QQ」= 「实现一个 OneBot 客户端」，桥的选择可以换。
+
+本机现在**没有装桥**（只有 QQ 客户端本体），所以这个模块是照着协议写的，
+用假服务端验证；装上 NapCat 后把 `base_url` 指过去即可。
+
+## 协议要点（v11）
+
+| 方向 | 形态 |
+|---|---|
+| 桥 → 我们 | `POST /`，body 是事件 JSON（`post_type=message`） |
+| 我们 → 桥 | `POST <base>/send_private_msg` 或 `/send_group_msg`，body `{user_id|group_id, message}` |
+
+鉴权：`Authorization: Bearer <token>`（NapCat 配置里那个 token）。
+
+## 三条必须做的事
+
+1. **去重**：桥可能重发同一 `message_id`；重复回复在群里很难看。
+2. **别理自己**：`self_id` 发的消息要忽略，否则会自问自答。
+3. **失败要吭声**：发不出去时把原因记下来，而不是静默丢消息。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+PRIVATE = "private"
+GROUP = "group"
+
+
+@dataclass
+class Incoming:
+    """一条进来的消息。"""
+
+    scope: str                      # private / group
+    peer_id: int                    # user_id 或 group_id
+    user_id: int
+    text: str
+    message_id: int | str = ""
+    self_id: int = 0
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_self(self) -> bool:
+        return bool(self.self_id) and self.user_id == self.self_id
+
+
+def parse_event(event: dict[str, Any]) -> Incoming | None:
+    """解析 OneBot 事件。不是消息事件就返回 None（心跳等要静默忽略）。"""
+    if event.get("post_type") != "message":
+        return None
+    scope = event.get("message_type")
+    if scope not in (PRIVATE, GROUP):
+        return None
+    peer = event.get("group_id") if scope == GROUP else event.get("user_id")
+    if peer is None:
+        return None
+    text = event.get("raw_message")
+    if text is None:
+        text = _flatten(event.get("message"))
+    return Incoming(scope=scope, peer_id=int(peer),
+                    user_id=int(event.get("user_id") or 0),
+                    text=str(text or "").strip(),
+                    message_id=event.get("message_id", ""),
+                    self_id=int(event.get("self_id") or 0),
+                    raw=event)
+
+
+def _flatten(message: Any) -> str:
+    """把 CQ 码数组拍平成文本（只取 text 段，其它段忽略）。"""
+    if isinstance(message, str):
+        return message
+    if not isinstance(message, list):
+        return ""
+    parts = []
+    for seg in message:
+        if isinstance(seg, dict) and seg.get("type") == "text":
+            parts.append(str((seg.get("data") or {}).get("text") or ""))
+    return "".join(parts)
+
+
+@dataclass
+class OneBotClient:
+    base_url: str = "http://127.0.0.1:3000"
+    token: str = ""
+    timeout: float = 10.0
+
+    def _post(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        url = f"{self.base_url.rstrip('/')}/{action}"
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        req = urllib.request.Request(url, data=data, method="POST")
+        req.add_header("content-type", "application/json")
+        if self.token:
+            req.add_header("authorization", f"Bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"OneBot {action} 失败：HTTP {exc.code} "
+                f"{exc.read()[:120].decode('utf-8', 'replace')}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(f"OneBot 连不上 {url}：{exc}") from exc
+
+    def login_info(self) -> dict[str, Any]:
+        return self._post("get_login_info", {})
+
+    def send(self, incoming: Incoming, text: str) -> dict[str, Any]:
+        action = "send_group_msg" if incoming.scope == GROUP else "send_private_msg"
+        key = "group_id" if incoming.scope == GROUP else "user_id"
+        return self._post(action, {key: incoming.peer_id, "message": text})
+
+
+@dataclass
+class Bot:
+    """把 OneBot 事件接到分级记忆会话上。
+
+    `session_for(peer_id)` 决定"一个人/一个群"对应哪个会话——同一 peer 复用同一
+    `ChatSession`，所以 L1 的最近上下文是连续的，L3 也是同一份。
+    """
+
+    client: OneBotClient
+    session_for: Callable[[Incoming], Any]
+    seen: set[str] = field(default_factory=set)
+    handled: int = 0
+    skipped: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    def handle(self, event: dict[str, Any]) -> dict[str, Any]:
+        incoming = parse_event(event)
+        if incoming is None:
+            self.skipped += 1
+            return {"ok": True, "skipped": "not a message event"}
+        if incoming.is_self:
+            self.skipped += 1
+            return {"ok": True, "skipped": "self message"}
+        key = f"{incoming.scope}:{incoming.peer_id}:{incoming.message_id}"
+        if key in self.seen:
+            self.skipped += 1
+            return {"ok": True, "skipped": "duplicate"}
+        self.seen.add(key)
+        if not incoming.text:
+            self.skipped += 1
+            return {"ok": True, "skipped": "empty text"}
+
+        session = self.session_for(incoming)
+        try:
+            out = session.say(incoming.text)
+            reply = out["reply"] if isinstance(out, dict) else str(out)
+        except Exception as exc:              # 会话语义崩了，不能把 QQ 那边堵死
+            self.errors.append(f"{type(exc).__name__}: {exc}")
+            reply = "（内部错误，已记录）"
+
+        try:
+            sent = self.client.send(incoming, reply)
+        except Exception as exc:
+            self.errors.append(f"发送失败：{exc}")
+            return {"ok": False, "error": str(exc), "reply": reply}
+        self.handled += 1
+        return {"ok": True, "reply": reply, "sent": sent}
+
+    def stats(self) -> dict[str, Any]:
+        return {"handled": self.handled, "skipped": self.skipped,
+                "errors": len(self.errors), "last_errors": self.errors[-3:]}
+
+
+def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
+               stop: Callable[[], bool] = lambda: False) -> None:
+    """接收 OneBot 的 HTTP 上报（NapCat 配置里填这个地址）。
+
+    一次请求一条事件，同步处理。演示够用；量大时应改异步或投队列。
+    """
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:            # noqa: N802
+            length = int(self.headers.get("content-length") or 0)
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                event = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                self._reply(400, {"ok": False, "error": "bad json"})
+                return
+            result = bot.handle(event)
+            self._reply(200 if result.get("ok") else 500, result)
+
+        def _reply(self, code: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: Any) -> None:
+            return                            # 静默：日志走我们自己的
+
+    httpd = HTTPServer((host, port), Handler)
+    print(f"OneBot 上报地址：http://{host}:{port}/  （填到桥的 HTTP 上报里）")
+    try:
+        while not stop():
+            httpd.handle_request()            # 一次一条，便于 Ctrl-C
+    finally:
+        httpd.server_close()

@@ -1,0 +1,111 @@
+"""把 EEL 的分级记忆会话接到 QQ：跑一个 OneBot 上报接收器。
+
+## 前置：本机还没有 OneBot 桥
+
+QQ 客户端在跑（`D:\QQ\QQ.exe`），但没有任何桥（NapCat / LLOneBot / go-cqhttp）。
+所以这个脚本现在**连不上真实 QQ**——它需要你先装一个桥。
+
+装 NapCat（推荐，接管已登录的 QQNT）：
+
+1. 下载 NapCat（<https://github.com/NapNeko/NapCatQQ>），按它的说明装进 QQNT；
+2. 打开它的 WebUI，配置 **HTTP 服务端**（默认 3000）和 **HTTP 上报地址**；
+3. 上报地址填本脚本打印的地址（默认 `http://127.0.0.1:8080/`）；
+4. 记下 token，用 `--token` 传进来。
+
+装好之后：
+
+```bash
+python scripts/run_qq_bot.py --base-url http://127.0.0.1:3000 --token <token>
+```
+
+## 它在做什么
+
+```
+QQ 消息 → NapCat → HTTP 上报 → 本脚本 → ChatSession.say()
+                                              ↓ 分级记忆（L1 上下文 / L2 热引用 / L3 磁盘）
+                                         回复 → NapCat → QQ
+```
+
+每个 (私聊/群, peer) 一个会话：**同一人/同一群上下文连续**，不同人互不污染。
+"""
+
+import argparse
+import io
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from eel.chat import ChatSession  # noqa: E402
+from eel.chatmem import FileHot, MemoryConfig  # noqa: E402
+from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
+from eel.workspace import Workspace  # noqa: E402
+
+
+def make_session_factory(data_dir: Path, call):
+    cache: dict[tuple[str, int], ChatSession] = {}
+
+    def factory(incoming):
+        key = (incoming.scope, incoming.peer_id)
+        if key not in cache:
+            cold = Workspace(data_dir / "cold" / f"{key[0]}-{key[1]}")
+            hot = FileHot(data_dir / "hot" / f"{key[0]}-{key[1]}.jsonl")
+            cache[key] = ChatSession(f"{key[0]}-{key[1]}", cold, hot, call,
+                                     MemoryConfig())
+        return cache[key]
+
+    return factory
+
+
+def echo(prompt: str) -> str:
+    last = prompt.splitlines()[-1] if prompt.splitlines() else ""
+    return f"（本地回声）{last[:60]}"
+
+
+def main() -> int:
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base-url", default="http://127.0.0.1:3000",
+                    help="NapCat 的 HTTP 服务端地址")
+    ap.add_argument("--token", default="", help="NapCat 配置的 token")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8080,
+                    help="本脚本接收上报的端口")
+    ap.add_argument("--data-dir", default=str(ROOT / "runs" / "qq-bot"))
+    ap.add_argument("--offline", action="store_true",
+                    help="不调模型，用回声（测试接线用）")
+    args = ap.parse_args()
+
+    data_dir = Path(args.data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.offline:
+        call = echo
+        print("离线模式：回复用回声，不调模型")
+    else:
+        from integrations.deepseek import make_caller
+
+        caller = make_caller()
+        call = caller
+        print(f"模型：{caller.model}")
+
+    client = OneBotClient(base_url=args.base_url, token=args.token)
+    try:
+        info = client.login_info()
+        print(f"已连上桥：{info}")
+    except RuntimeError as exc:
+        print(f"⚠ 连不上桥：{exc}")
+        print("  仍然启动上报接收器；装好 NapCat 后它就能工作。")
+
+    bot = Bot(client, make_session_factory(data_dir, call))
+    print(f"数据目录：{data_dir}")
+    try:
+        serve_http(bot, host=args.host, port=args.port)
+    except KeyboardInterrupt:
+        print(f"\n退出。统计：{bot.stats()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
