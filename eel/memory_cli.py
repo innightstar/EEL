@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 from .memory import KINDS, MemoryStore, describe_for_agent
+from .memory_request import Need, fulfil
 
 
 def _open(args: argparse.Namespace) -> MemoryStore:
@@ -41,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="eel.memory_cli",
                                      description="EEL 记忆工具")
     parser.add_argument("action",
-                        choices=("search", "list", "add", "where"))
+                        choices=("need", "search", "list", "add", "where"))
     parser.add_argument("query", nargs="?", default="")
     parser.add_argument("--scope", required=True)
     parser.add_argument("--root", default="")
@@ -50,12 +51,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--value", default="")
     parser.add_argument("--confidence", type=float, default=0.6)
     parser.add_argument("--limit", type=int, default=8)
+    parser.add_argument("--need", action="append", default=[],
+                        help="要查的需求（可重复）：--need \"用户的项目名\"")
+    parser.add_argument("--kinds", default="",
+                        help="逗号分隔的 kind 过滤，配 --need 用")
+    parser.add_argument("--min-confidence", type=float, default=0.0)
+    parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
     args = parser.parse_args(argv)
 
     store = _open(args)
 
     if args.action == "where":
         print(describe_for_agent(store, args.scope))
+        return 0
+
+    if args.action == "need":
+        raw = [{"about": text,
+                "kinds": [k for k in args.kinds.split(",") if k] or None,
+                "min_confidence": args.min_confidence,
+                "limit": args.limit} for text in args.need]
+        if not raw:
+            print("至少给一个 --need", file=sys.stderr)
+            return 2
+        bundle = fulfil({"needs": raw}, store, args.scope)
+        if args.json:
+            import json as _json
+
+            print(_json.dumps(bundle.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(bundle.render())
         return 0
 
     if args.action == "search":

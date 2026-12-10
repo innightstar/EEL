@@ -139,11 +139,13 @@ class TestDescribe(unittest.TestCase):
         self.assertIn(".jsonl", text)
         self.assertIn(str(self.tmp.resolve())[:20], text)
 
-    def test_describe_mentions_fields_and_confidence(self):
+    def test_describe_teaches_need_based_lookup(self):
+        """说明书要教"抛需求"，不是"翻文件"。"""
         text = describe_for_agent(self.store, "user:1")
-        for field in ("kind", "key", "value", "confidence"):
-            self.assertIn(field, text)
-        self.assertIn("参考", text)
+        self.assertIn("--need", text)
+        self.assertIn("memory_cli need", text)
+        self.assertIn("没找到", text)
+        self.assertIn("confidence", text)
 
 
 class TestRules(unittest.TestCase):

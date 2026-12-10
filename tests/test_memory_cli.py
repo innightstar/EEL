@@ -63,7 +63,7 @@ class TestMemoryCli(unittest.TestCase):
 
     def test_where_prints_tool_usage(self):
         out = self._cli("where", "--scope", "s1")
-        self.assertIn("memory_cli search", out.stdout)
+        self.assertIn("memory_cli need", out.stdout)
         self.assertIn("s1", out.stdout)
 
     def test_scope_isolation_through_cli(self):
@@ -79,9 +79,10 @@ class TestDescribeMentionsTool(unittest.TestCase):
         try:
             store = MemoryStore(tmp / "mem")
             text = describe_for_agent(store, "s1", repo=tmp)
-            self.assertIn("eel.memory_cli search", text)
+            self.assertIn("eel.memory_cli need", text)
             self.assertIn("--scope s1", text)
-            self.assertIn("不要直接改这个 jsonl", text)
+            self.assertIn("--need", text)
+            self.assertIn("没找到", text)
             self.assertIn("confidence", text)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

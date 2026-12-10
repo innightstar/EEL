@@ -263,17 +263,14 @@ def describe_for_agent(store: "MemoryStore", scope: str,
     root = store.root.resolve()
     work = (repo or Path.cwd()).resolve()
     return (
-        f"[记忆层] scope={scope}，数据在 {path}\n"
-        f"  用工具读写（**不要直接改这个 jsonl**）：\n"
-        f"    python -m eel.memory_cli search \"关键词\" --scope {scope} "
-        f"--root \"{root}\"\n"
-        f"    python -m eel.memory_cli list --scope {scope} "
-        f"--root \"{root}\" [--kind fact]\n"
-        f"    python -m eel.memory_cli add --scope {scope} "
-        f"--root \"{root}\" --kind fact --key \"短标签\" "
-        f"--value \"一句话\" --confidence 0.9\n"
-        f"  （工作目录：{work}；kind 只能是 fact/preference/decision/"
-        f"constraint/entity，写入会过校验与去重）\n"
-        f"  上面的 [已知] 只是按关键词挑的几条；不确定用户说过什么时，"
-        f"先 search 再回答。confidence 低的只当参考。"
+        f"[记忆层] scope={scope}，共 {len(store.active(scope))} 条活跃记忆，"
+        f"数据在 {path}\n"
+        f"  用法：**抛出你要什么**，工具把条目送回，不要逐条翻文件：\n"
+        f"    python -m eel.memory_cli need --scope {scope} "
+        f"--root \"{root}\" --need \"用户的项目名\" --need \"部署位置\"\n"
+        f"  （可选 --kinds fact,entity 过滤类别；--min-confidence 0.6 只看高置信；"
+        f"--json 取结构化输出）\n"
+        f"  返回按需求分组，并明确哪些需求**没找到**——没找到就是记忆里没有，"
+        f"不要猜。\n"
+        f"  上面的 [已知] 只是自动预取的几条；缺什么就先 need 一次再答。"
     )
