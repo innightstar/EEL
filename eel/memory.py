@@ -251,18 +251,29 @@ class MemoryStore:
         return "\n".join(lines)
 
 
-def describe_for_agent(store: "MemoryStore", scope: str) -> str:
-    """告诉 agent 记忆在哪、长什么样、怎么自己查。
+def describe_for_agent(store: "MemoryStore", scope: str,
+                       repo: Path | None = None) -> str:
+    """告诉 agent 记忆在哪、用什么工具查/写。
 
     只注入 `[已知]` 不够：注入是按关键词挑的，没命中它就以为"没有"。
-    得让它知道完整记忆在哪个文件，并且能用读文件/搜索工具自己去翻。
+    所以再给一个**确定的工具**（命令行），读写都过校验——
+    比让它自己 grep 或直接改 jsonl 可靠。
     """
     path = store._path(scope).resolve()
+    root = store.root.resolve()
+    work = (repo or Path.cwd()).resolve()
     return (
-        f"[记忆层] 本会话 scope={scope}，完整记忆在：{path}\n"
-        f"  格式：每行一条 JSON，字段 kind/key/value/confidence/"
-        f"created_at/supersedes。\n"
-        f"  上面的 [已知] 只是按关键词挑出的几条；要更全，用读文件/搜索工具"
-        f"直接查这个文件（例如按 key 或关键词搜索）。\n"
-        f"  记录标注了 confidence；低的只能当参考，不要当已验证事实。"
+        f"[记忆层] scope={scope}，数据在 {path}\n"
+        f"  用工具读写（**不要直接改这个 jsonl**）：\n"
+        f"    python -m eel.memory_cli search \"关键词\" --scope {scope} "
+        f"--root \"{root}\"\n"
+        f"    python -m eel.memory_cli list --scope {scope} "
+        f"--root \"{root}\" [--kind fact]\n"
+        f"    python -m eel.memory_cli add --scope {scope} "
+        f"--root \"{root}\" --kind fact --key \"短标签\" "
+        f"--value \"一句话\" --confidence 0.9\n"
+        f"  （工作目录：{work}；kind 只能是 fact/preference/decision/"
+        f"constraint/entity，写入会过校验与去重）\n"
+        f"  上面的 [已知] 只是按关键词挑的几条；不确定用户说过什么时，"
+        f"先 search 再回答。confidence 低的只当参考。"
     )

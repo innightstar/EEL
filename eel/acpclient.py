@@ -84,7 +84,8 @@ class AcpServer:
     def __init__(self, bin_path: str | Path | None = None,
                  profile: str = "acp", init_timeout: float = 60.0,
                  patch: str | Path | None = None) -> None:
-        self.patch = str(patch) if patch else ""
+        # 必须绝对路径：子进程 cwd 是临时目录，相对路径会解析到那里去
+        self.patch = str(Path(patch).resolve()) if patch else ""
         self.model_hint = ""
         if self.patch and Path(self.patch).exists():
             import re
@@ -200,8 +201,11 @@ class AcpServer:
                                           "writeTextFile": False}},
         }, timeout=timeout)
 
-    def new_session(self, cwd: str | Path) -> str:
-        result = self.call("session/new", {"cwd": str(cwd), "mcpServers": []},
+    def new_session(self, cwd: str | Path,
+                    mcp_servers: list[dict[str, Any]] | None = None) -> str:
+        result = self.call("session/new",
+                           {"cwd": str(cwd),
+                            "mcpServers": list(mcp_servers or [])},
                            timeout=120)
         session_id = str(result.get("sessionId") or "")
         if not session_id:
@@ -372,6 +376,7 @@ class AcpSessions:
 
     server: AcpServer
     root: Path
+    mcp_factory: Any = None      # bucket -> list[mcpServers]
     _map: dict[str, str] = field(default_factory=dict)
     # 本进程内**已经活着**的会话。resume 对活跃会话会失败，所以不能拿它探活；
     # 只有来自磁盘（进程重启后）的 id 才需要 resume。
@@ -404,6 +409,15 @@ class AcpSessions:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    def _mcp(self, bucket: str) -> list[dict[str, Any]] | None:
+        if self.mcp_factory is None:
+            return None
+        try:
+            return self.mcp_factory(bucket)
+        except Exception as exc:
+            print(f"[MCP] 生成配置失败：{exc}", flush=True)
+            return None
+
     def session_for(self, bucket: str) -> str:
         """拿到这个 peer 的会话：先 resume，不行就新建。
 
@@ -420,7 +434,7 @@ class AcpSessions:
         if session_id and self.server.resume(session_id, workdir):
             self._live.add(session_id)             # 从磁盘接回来
             return session_id
-        session_id = self.server.new_session(workdir)
+        session_id = self.server.new_session(workdir, mcp_servers=self._mcp(bucket))
         self._live.add(session_id)
         self._map[bucket] = session_id
         self._save()
@@ -518,8 +532,9 @@ class AcpBackedChat:
             block = self.memory.render_block(self.memory_scope, raw_text)
             if block:
                 prompt = block + "\n\n" + prompt
-            prompt = describe_for_agent(self.memory,
-                                        self.memory_scope) + "\n\n" + prompt
+            prompt = describe_for_agent(
+                self.memory, self.memory_scope,
+                repo=Path(__file__).resolve().parent.parent) + "\n\n" + prompt
             hint = self.debt.hint()
             if hint:
                 prompt = hint + "\n\n" + prompt
