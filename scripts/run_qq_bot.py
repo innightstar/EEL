@@ -37,6 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from eel.allowlist import AllowList  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
@@ -75,6 +76,14 @@ def main() -> int:
     ap.add_argument("--data-dir", default=str(ROOT / "runs" / "qq-bot"))
     ap.add_argument("--offline", action="store_true",
                     help="不调模型，用回声（测试接线用）")
+    ap.add_argument("--allow-users", default="",
+                    help="允许的 QQ 号，逗号分隔；* 表示全放行")
+    ap.add_argument("--allow-groups", default="",
+                    help="允许的群号，逗号分隔；* 表示全放行")
+    ap.add_argument("--allow-file", default="",
+                    help='白名单 JSON：{"users": [...], "groups": [...]}')
+    ap.add_argument("--notify-denied", action="store_true",
+                    help="被拒时回一句（默认静默）")
     args = ap.parse_args()
 
     data_dir = Path(args.data_dir)
@@ -90,6 +99,18 @@ def main() -> int:
         call = caller
         print(f"模型：{caller.model}")
 
+    if args.allow_file:
+        allow = AllowList.from_file(args.allow_file)
+    else:
+        allow = AllowList.from_config(
+            {"users": [x for x in args.allow_users.split(",") if x.strip()],
+             "groups": [x for x in args.allow_groups.split(",") if x.strip()]},
+            source="命令行")
+    print(f"白名单：{allow.describe()}")
+    if not allow.allow_all and not allow.users and not allow.groups:
+        print("⚠ 白名单为空 = 谁都不回。要放行请加 --allow-users/--allow-groups，"
+              "或显式写 *")
+
     client = OneBotClient(base_url=args.base_url, token=args.token)
     try:
         info = client.login_info()
@@ -98,7 +119,8 @@ def main() -> int:
         print(f"⚠ 连不上桥：{exc}")
         print("  仍然启动上报接收器；装好 NapCat 后它就能工作。")
 
-    bot = Bot(client, make_session_factory(data_dir, call))
+    bot = Bot(client, make_session_factory(data_dir, call),
+              allowlist=allow, notify_denied=args.notify_denied)
     print(f"数据目录：{data_dir}")
     try:
         serve_http(bot, host=args.host, port=args.port)

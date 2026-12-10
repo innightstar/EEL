@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from eel.allowlist import AllowList  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig  # noqa: E402
 from eel.onebot import Bot, Incoming, OneBotClient, parse_event  # noqa: E402
@@ -128,8 +129,11 @@ class TestBot(unittest.TestCase):
                     MemoryConfig(keep_recent_turns=2))
             return outer.sessions[key]
 
+        # 这一组测的是消息处理，不是鉴权；显式全放行，
+        # 免得白名单默认"全拒"把它们全挡掉（那是另一组测试的事）
         self.bot = Bot(OneBotClient(f"http://127.0.0.1:{self.bridge.port}"),
-                       session_for)
+                       session_for,
+                       allowlist=AllowList.from_config({"users": ["*"]}))
 
     def tearDown(self):
         self.bridge.close()

@@ -34,6 +34,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .allowlist import AllowList
+
 PRIVATE = "private"
 GROUP = "group"
 
@@ -131,9 +133,12 @@ class Bot:
 
     client: OneBotClient
     session_for: Callable[[Incoming], Any]
+    allowlist: AllowList = field(default_factory=AllowList)   # 空 = 全拒
+    notify_denied: bool = False        # 默认静默：回"无权限"会暴露 bot、可能引发循环
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
+    denied: int = 0
     errors: list[str] = field(default_factory=list)
 
     def handle(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -144,6 +149,17 @@ class Bot:
         if incoming.is_self:
             self.skipped += 1
             return {"ok": True, "skipped": "self message"}
+
+        # 白名单在去重之前判：被拒的消息不进 seen（否则会慢慢攒满），也不建会话
+        allowed, reason = self.allowlist.allows(incoming)
+        if not allowed:
+            self.denied += 1
+            if self.notify_denied:
+                try:
+                    self.client.send(incoming, "（未授权）")
+                except Exception as exc:
+                    self.errors.append(f"拒绝提示发送失败：{exc}")
+            return {"ok": True, "skipped": "not allowed", "reason": reason}
         key = f"{incoming.scope}:{incoming.peer_id}:{incoming.message_id}"
         if key in self.seen:
             self.skipped += 1
@@ -171,7 +187,8 @@ class Bot:
 
     def stats(self) -> dict[str, Any]:
         return {"handled": self.handled, "skipped": self.skipped,
-                "errors": len(self.errors), "last_errors": self.errors[-3:]}
+                "denied": self.denied, "errors": len(self.errors),
+                "last_errors": self.errors[-3:]}
 
 
 def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
