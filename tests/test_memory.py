@@ -8,7 +8,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from eel.memory import KINDS, MemoryStore, make, validate  # noqa: E402
+from eel.memory import (  # noqa: E402
+    KINDS,
+    MemoryStore,
+    describe_for_agent,
+    make,
+    validate,
+)
 from eel.memory_rules import (  # noqa: E402
     MemoryDebt,
     extract,
@@ -115,6 +121,29 @@ class TestStore(unittest.TestCase):
         store.add({"kind": "fact", "key": "项目", "value": "EEL"}, "user:1")
         self.assertIn("memory:user:1:项目", hot.data)
         self.assertEqual(hot.data["memory:user:1:项目"][1], 7 * 24 * 3600)
+
+
+class TestDescribe(unittest.TestCase):
+    """agent 必须知道记忆在哪、怎么自己查，否则注入没命中就以为没有。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.store = MemoryStore(self.tmp / "mem")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_describe_contains_scope_and_path(self):
+        text = describe_for_agent(self.store, "user:1")
+        self.assertIn("user:1", text)
+        self.assertIn(".jsonl", text)
+        self.assertIn(str(self.tmp.resolve())[:20], text)
+
+    def test_describe_mentions_fields_and_confidence(self):
+        text = describe_for_agent(self.store, "user:1")
+        for field in ("kind", "key", "value", "confidence"):
+            self.assertIn(field, text)
+        self.assertIn("参考", text)
 
 
 class TestRules(unittest.TestCase):

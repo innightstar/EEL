@@ -249,3 +249,20 @@ class MemoryStore:
         lines = ["[已知]（来自记忆层，不确定时以当前对话为准）"]
         lines += [m.line() for m in items]
         return "\n".join(lines)
+
+
+def describe_for_agent(store: "MemoryStore", scope: str) -> str:
+    """告诉 agent 记忆在哪、长什么样、怎么自己查。
+
+    只注入 `[已知]` 不够：注入是按关键词挑的，没命中它就以为"没有"。
+    得让它知道完整记忆在哪个文件，并且能用读文件/搜索工具自己去翻。
+    """
+    path = store._path(scope).resolve()
+    return (
+        f"[记忆层] 本会话 scope={scope}，完整记忆在：{path}\n"
+        f"  格式：每行一条 JSON，字段 kind/key/value/confidence/"
+        f"created_at/supersedes。\n"
+        f"  上面的 [已知] 只是按关键词挑出的几条；要更全，用读文件/搜索工具"
+        f"直接查这个文件（例如按 key 或关键词搜索）。\n"
+        f"  记录标注了 confidence；低的只能当参考，不要当已验证事实。"
+    )

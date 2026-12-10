@@ -513,9 +513,13 @@ class AcpBackedChat:
             prompt = self.persona.prompt_block() + "\n\n" + prompt
         # 记忆注入：存了不注入等于没存
         if self.memory is not None:
+            from .memory import describe_for_agent
+
             block = self.memory.render_block(self.memory_scope, raw_text)
             if block:
                 prompt = block + "\n\n" + prompt
+            prompt = describe_for_agent(self.memory,
+                                        self.memory_scope) + "\n\n" + prompt
             hint = self.debt.hint()
             if hint:
                 prompt = hint + "\n\n" + prompt
