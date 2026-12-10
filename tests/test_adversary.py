@@ -1,116 +1,140 @@
-import shutil
 import sys
 import unittest
-import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from eel.acpclient import AcpBackedChat  # noqa: E402
 from eel.adversary import (  # noqa: E402
-    MISENTRY,
-    apply_suggestions,
-    counterexamples,
-    distinguishing_features,
-    heldout_from,
-    summary,
+    Adversary,
+    Critique,
+    Issue,
+    parse,
+    revision_prompt,
 )
-from eel.model import AssetSet  # noqa: E402
-from eel.runner import ExploreAgent, Runner  # noqa: E402
-from eel.tools import demo_toolbox  # noqa: E402
 
-NODES = ROOT / "assets" / "nodes"
-
-TASKS = [
-    {"id": "t-dep", "task_class": "dep-repair",
-     "state": {"repo": "demo", "build": "broken", "cause": "missing_dep"}},
-    {"id": "t-conflict", "task_class": "conflict-repair",
-     "state": {"repo": "demo", "build": "broken", "cause": "dep_conflict"}},
-]
+PASS = '{"verdict": "pass", "issues": [], "revise_instruction": ""}'
+REVISE = ('{"verdict": "revise", "issues": [{"type": "shallow", '
+          '"detail": "只复述了问题", "fix": "给出具体数字"}], '
+          '"revise_instruction": "补上数据"}')
+FENCED = '```json\n' + PASS + '\n```'
+GARBAGE = '我觉得还行吧，没什么问题。'
 
 
-def _workdir() -> Path:
-    base = ROOT / "runs" / "_test"
-    base.mkdir(parents=True, exist_ok=True)
-    d = base / f"adv-{uuid.uuid4().hex[:8]}"
-    d.mkdir()
-    return d
+class TestParse(unittest.TestCase):
+    def test_plain_json(self):
+        self.assertEqual(parse(PASS).verdict, "pass")
+
+    def test_fenced_json(self):
+        self.assertEqual(parse(FENCED).verdict, "pass")
+
+    def test_revise_with_issue(self):
+        critique = parse(REVISE)
+        self.assertEqual(critique.verdict, "revise")
+        self.assertEqual(critique.issues[0].type, "shallow")
+        self.assertTrue(critique.needs_revision)
+
+    def test_garbage_is_unknown_not_crash(self):
+        critique = parse(GARBAGE)
+        self.assertEqual(critique.verdict, "unknown")
+        self.assertFalse(critique.needs_revision)
+        self.assertIn("JSON", critique.error)
+
+    def test_illegal_verdict_is_unknown(self):
+        self.assertEqual(parse('{"verdict": "maybe"}').verdict, "unknown")
+
+    def test_unknown_issue_type_falls_back(self):
+        critique = parse('{"verdict":"revise","issues":[{"type":"奇怪","detail":"x"}]}')
+        self.assertEqual(critique.issues[0].type, "unsupported")
+
+    def test_empty_reply_does_not_matter_here(self):
+        self.assertEqual(parse("").verdict, "unknown")
 
 
-class TestDistinguishingFeatures(unittest.TestCase):
-    def test_finds_value_never_seen_in_good_samples(self):
-        good = [{"cause": "missing_dep", "build": "broken"}]
-        bad = {"cause": "dep_conflict", "build": "broken"}
-        self.assertEqual(distinguishing_features(bad, good), {"cause": "dep_conflict"})
+class TestAdversary(unittest.TestCase):
+    def test_disabled_passes_without_calling(self):
+        called = []
+        adv = Adversary(call=lambda p: called.append(p) or PASS, enabled=False)
+        self.assertEqual(adv.review("q", "a").verdict, "pass")
+        self.assertEqual(called, [])
 
-    def test_shared_values_are_not_distinguishing(self):
-        good = [{"cause": "missing_dep", "build": "broken"}]
-        bad = {"cause": "missing_dep", "build": "broken"}
-        self.assertEqual(distinguishing_features(bad, good), {})
+    def test_caller_error_does_not_block(self):
+        def boom(prompt):
+            raise RuntimeError("模型挂了")
 
-    def test_no_good_samples_means_no_claims(self):
-        self.assertEqual(distinguishing_features({"a": 1}, []), {})
+        critique = Adversary(call=boom).review("q", "a")
+        self.assertEqual(critique.verdict, "unknown")
+        self.assertIn("裁判调用失败", critique.error)
 
-    def test_composite_values_are_skipped(self):
-        good = [{"cfg": {"x": 1}}]
-        bad = {"cfg": {"x": 2}}
-        self.assertEqual(distinguishing_features(bad, good), {})
+    def test_revision_prompt_lists_issues(self):
+        text = revision_prompt(parse(REVISE))
+        self.assertIn("shallow", text)
+        self.assertIn("补上数据", text)
+        self.assertIn("重写", text)
 
 
-class TestCounterexamples(unittest.TestCase):
-    def setUp(self):
-        self.workdir = _workdir()
-        self.assets = AssetSet.load(NODES)
-        self.runner = Runner(
-            self.assets, demo_toolbox(), agent=ExploreAgent(waste_prob=0.0),
-            run_dir=self.workdir, model_version="fake-1", asset_set_commit="test",
-        )
-        self.samples = [(t, self.runner.run(t, seed=0)) for t in TASKS]
+class _Sessions:
+    """第一次回 A（浅），重写时回 B（改好了）。"""
 
-    def tearDown(self):
-        shutil.rmtree(self.workdir, ignore_errors=True)
+    def __init__(self):
+        self.calls = []
 
-    def test_misentry_becomes_a_boundary_suggestion(self):
-        # route.fix-generic 在 dep_conflict 上误进
-        exs = counterexamples(self.assets, "route.fix-generic", self.samples)
-        self.assertEqual(len(exs), 1)
-        self.assertEqual(exs[0].kind, MISENTRY)
-        self.assertEqual(exs[0].task_id, "t-conflict")
-        self.assertIn("cause == dep_conflict", exs[0].suggested_invalid_when)
+    def ask(self, bucket, text, timeout=0):
+        self.calls.append(text)
+        revised = "重写" in text
 
-    def test_clean_route_has_no_counterexamples(self):
-        exs = counterexamples(self.assets, "route.repair-missing-dep", self.samples)
-        self.assertEqual(exs, [])
+        class R:
+            ok = True
+            text = "改好的版本：具体是 42。" if revised else "这个嘛，看情况。"
+            stop_reason = "end_turn"
+            seconds = 0.1
 
-    def test_heldout_keeps_the_failing_task(self):
-        exs = counterexamples(self.assets, "route.fix-generic", self.samples)
-        tasks = {t["id"]: t for t in TASKS}
-        held = heldout_from(exs, tasks)
-        self.assertEqual(len(held), 1)
-        self.assertEqual(held[0]["expectation"], "reject_or_deviate")
+            def to_dict(self):
+                return {"ok": True, "chars": len(self.text)}
+        return R()
 
-    def test_apply_suggestions_returns_patched_copy(self):
-        exs = counterexamples(self.assets, "route.fix-generic", self.samples)
-        patched = apply_suggestions(self.assets, exs)
-        self.assertIn("cause == dep_conflict", patched["route.fix-generic"].invalid_when)
-        self.assertEqual(self.assets["route.fix-generic"].invalid_when, [])
 
-    def test_patched_route_no_longer_mis_enters(self):
-        """补上边界后，同一个任务不该再走这条路线。"""
-        exs = counterexamples(self.assets, "route.fix-generic", self.samples)
-        patched = apply_suggestions(self.assets, exs)
-        runner = Runner(
-            patched, demo_toolbox(), agent=ExploreAgent(waste_prob=0.0),
-            run_dir=self.workdir / "patched", model_version="fake-1",
-            asset_set_commit="test",
-        )
-        res = runner.run(TASKS[1], seed=0)
-        self.assertNotEqual(res.route, "route.fix-generic")
+class _Cold:
+    def __init__(self):
+        self.records = []
 
-    def test_summary_reports_suggestion_count(self):
-        exs = counterexamples(self.assets, "route.fix-generic", self.samples)
-        self.assertIn("候选谓词", summary(exs))
-        self.assertIn("无反例", summary([]))
+    def put(self, kind, key, payload, producer=""):
+        self.records.append(payload)
+
+
+class TestRevisionFlow(unittest.TestCase):
+    def test_revise_triggers_one_rewrite(self):
+        sessions = _Sessions()
+        cold = _Cold()
+        chat = AcpBackedChat("b", sessions, cold,
+                             adversary=Adversary(call=lambda p: REVISE))
+        out = chat.say("多深？")
+        self.assertEqual(len(sessions.calls), 2, "应当询一次 + 重写一次")
+        self.assertIn("42", out["reply"])
+        self.assertTrue(cold.records[-1].get("revised"))
+
+    def test_pass_does_not_rewrite(self):
+        sessions = _Sessions()
+        chat = AcpBackedChat("b", sessions, _Cold(),
+                             adversary=Adversary(call=lambda p: PASS))
+        chat.say("q")
+        self.assertEqual(len(sessions.calls), 1)
+
+    def test_unknown_verdict_does_not_rewrite(self):
+        sessions = _Sessions()
+        chat = AcpBackedChat("b", sessions, _Cold(),
+                             adversary=Adversary(call=lambda p: GARBAGE))
+        chat.say("q")
+        self.assertEqual(len(sessions.calls), 1, "裁判崩了不能卡住对话")
+
+    def test_rewrite_is_bounded_to_one(self):
+        sessions = _Sessions()
+        chat = AcpBackedChat("b", sessions, _Cold(),
+                             adversary=Adversary(call=lambda p: REVISE))
+        chat.say("q")
+        self.assertLessEqual(len(sessions.calls), 2,
+                             "最多一次重写，不能来回抬杠")
 
 
 if __name__ == "__main__":

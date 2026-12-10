@@ -49,6 +49,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from typing import Any
 
+from .adversary import revision_prompt
 from .qqtext import for_agent
 
 EXE = os.environ.get("DSH_NODE_EXECUTABLE",
@@ -379,12 +380,13 @@ class AcpBackedChat:
     def __init__(self, bucket: str, sessions: AcpSessions,
                  cold: Any = None, timeout: float = 300.0,
                  hot: Any = None, hot_ttl_s: int = 3600,
-                 persona: Any = None) -> None:
+                 persona: Any = None, adversary: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
         self.hot = hot            # L2：热引用（Redis 或文件，带 TTL）
         self.persona = persona    # L0：监管层设定，每轮原样注入、不参与折叠
+        self.adversary = adversary  # 对抗裁判：回复先过一遍找茬，最多重写一次
         # L3 的键必须全局唯一：只用进程内计数器的话，bot 一重启就从 0001 重写，
         # 把上一次的记录**覆盖**掉（实测丢过数据）。加 run_id 才是只追加。
         # 时间戳 + 随机后缀：只靠秒级时间戳，同一秒内重建两个实例仍会撞
@@ -407,6 +409,49 @@ class AcpBackedChat:
                   "persona_version": getattr(self.persona, "version", 0)}
         if violations:
             record["violations"] = violations
+
+        reply = result.text
+        if not result.ok and not reply:
+            reply = f"（agent 没有给出回答：{result.stop_reason}）"
+
+        # 对抗校验：独立上下文找茬，最多重写一次（防两边互相抬杠）
+        if self.adversary is not None and reply.strip() and not violations:
+            critique = self.adversary.review(
+                question=text, reply=reply,
+                persona_block=(self.persona.prompt_block()
+                               if self.persona is not None else ""))
+            record["adversary"] = critique.to_dict()
+            print(f"[对抗] {critique.summary()}", flush=True)
+            for issue in critique.issues[:3]:
+                print(f"   - [{issue.type}] sev={issue.severity} "
+                      f"{issue.detail[:80]}", flush=True)
+            if critique.needs_revision:
+                print(f"[重写] 发回 agent 重写（severe="
+                      f"{critique.severity or max([i.severity for i in critique.issues] or [0])}）",
+                      flush=True)
+                revised = self.sessions.ask(
+                    self.bucket, revision_prompt(critique),
+                    timeout=self.timeout)
+                print(f"[重写] 结果 ok={revised.ok} stop={revised.stop_reason} "
+                      f"chars={len(revised.text)}", flush=True)
+                if revised.ok and revised.text.strip():
+                    # 重写后的回复同样要过 L0 审计
+                    again = (self.persona.audit(revised.text)
+                             if self.persona is not None else [])
+                    if not again:
+                        record["revised"] = True
+                        record["first_reply"] = reply[:400]
+                        reply = revised.text
+                    else:
+                        record["revised"] = False
+                        record["revise_violations"] = again
+
+        if violations:
+            # 违反 L0 不静默通过：记下来，并换成安全话术
+            print(f"[审计] 违反设定 {violations}，回复已替换", flush=True)
+            reply = "（这条回复违反了设定，已拦下。换个问法或稍后再试。）"
+
+        record["reply"] = reply[:400]
         self.history.append(record)
 
         key = f"{self.bucket}-{self.run_id}-{len(self.history):04d}"
@@ -417,19 +462,14 @@ class AcpBackedChat:
             self.hot.put(f"exchange:{key}",
                          {"ask": record["ask"][:80], "ok": record["ok"],
                           "seconds": record.get("seconds"),
+                          "revised": record.get("revised"),
                           "persona": getattr(self.persona, "digest", ""),
                           "ref": f"exchange/{key}"},
                          ttl_s=self.hot_ttl_s)
 
-        reply = result.text
-        if not result.ok and not reply:
-            reply = f"（agent 没有给出回答：{result.stop_reason}）"
-        if violations:
-            # 违反 L0 不静默通过：记下来，并换成安全话术
-            print(f"[审计] 违反设定 {violations}，回复已替换", flush=True)
-            reply = "（这条回复违反了设定，已拦下。换个问法或稍后再试。）"
         return {"reply": reply, "ok": result.ok,
                 "stop_reason": result.stop_reason,
                 "seconds": result.seconds,
                 "audit": violations,
+                "revised": record.get("revised"),
                 "cost_note": "常驻 ACP，无冷启动"}

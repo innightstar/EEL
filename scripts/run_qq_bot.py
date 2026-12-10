@@ -53,6 +53,7 @@ from eel.acpclient import AcpBackedChat, AcpServer, AcpSessions  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
 from eel.dshbridge import DshBackedChat, DshRunner, PeerSessions  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
+from eel.adversary import Adversary  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
@@ -110,6 +111,8 @@ def main() -> int:
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
                     help="单条消息的 DSH 运行超时（秒）")
+    ap.add_argument("--adversary", choices=("on", "off"), default="on",
+                    help="对抗校验：回复先过裁判，不合格重写一次（默认开）")
     ap.add_argument("--persona",
                     default=str(ROOT / "specs" / "eel-persona.json"),
                     help="L0 设定文件（监管层持有，执行层只读）")
@@ -144,6 +147,16 @@ def main() -> int:
         server = AcpServer(init_timeout=90)
         sessions = AcpSessions(server, data_dir / "acp")
         hot = make_hot(data_dir / "hot.jsonl", backend=args.hot_backend)
+        adversary = None
+        if args.adversary == "on":
+            from integrations.deepseek import make_caller
+
+            critique_caller = make_caller()
+            adversary = Adversary(call=critique_caller)
+            print(f"对抗校验：开（裁判模型 {critique_caller.model}）")
+        else:
+            print("对抗校验：关")
+
         persona = None
         if args.persona:
             persona = load_persona(args.persona)
@@ -162,7 +175,8 @@ def main() -> int:
                 cache[bucket] = AcpBackedChat(bucket, sessions,
                                               cold_for(bucket),
                                               timeout=args.agent_timeout,
-                                              hot=hot, persona=persona)
+                                              hot=hot, persona=persona,
+                                              adversary=adversary)
             return cache[bucket]
 
         session_factory = acp_factory
