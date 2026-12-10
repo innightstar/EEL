@@ -345,6 +345,33 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:            # noqa: N802
+            """健康检查：GET /health → 活着、跑了多久、处理了几条、最近错误。
+
+            没有这个接口时，"不回话"只能靠翻日志猜——分不清是进程死了、
+            桥断了、还是门控把消息拦了。
+            """
+            import json as _json
+
+            if not (self.path or "").startswith("/health"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            payload = _json.dumps({
+                "ok": True,
+                "uptime_s": round(time.time() - started_at, 1),
+                "handled": getattr(bot, "handled", 0),
+                "skipped": getattr(bot, "skipped", 0),
+                "denied": getattr(bot, "denied", 0),
+                "gated": len(getattr(bot, "skipped_texts", []) or []),
+                "errors": list(getattr(bot, "errors", []) or [])[-3:],
+            }, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
         def _read_body(self) -> bytes:
             """读请求体。**必须支持 chunked**：NapCat 就用它，没有 content-length。
 
@@ -405,6 +432,7 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
         def log_message(self, *args: Any) -> None:
             return                            # 静默：日志走我们自己的
 
+    started_at = time.time()
     httpd = HTTPServer((host, port), Handler)
     print(f"OneBot 上报地址：http://{host}:{port}/  （填到桥的 HTTP 上报里）")
     try:
