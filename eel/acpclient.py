@@ -37,6 +37,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import os
 import subprocess
 import sys
@@ -377,20 +378,38 @@ class AcpBackedChat:
 
     def __init__(self, bucket: str, sessions: AcpSessions,
                  cold: Any = None, timeout: float = 300.0,
-                 hot: Any = None, hot_ttl_s: int = 3600) -> None:
+                 hot: Any = None, hot_ttl_s: int = 3600,
+                 persona: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
         self.hot = hot            # L2：热引用（Redis 或文件，带 TTL）
+        self.persona = persona    # L0：监管层设定，每轮原样注入、不参与折叠
+        # L3 的键必须全局唯一：只用进程内计数器的话，bot 一重启就从 0001 重写，
+        # 把上一次的记录**覆盖**掉（实测丢过数据）。加 run_id 才是只追加。
+        # 时间戳 + 随机后缀：只靠秒级时间戳，同一秒内重建两个实例仍会撞
+        self.run_id = (time.strftime("%Y%m%dT%H%M%S")
+                       + "-" + uuid.uuid4().hex[:6])
         self.hot_ttl_s = hot_ttl_s
         self.timeout = timeout
         self.history: list[dict[str, Any]] = []
 
     def say(self, text: str) -> dict[str, Any]:
-        result = self.sessions.ask(self.bucket, text, timeout=self.timeout)
-        record = {"ask": text, **result.to_dict()}
+        # 清洗 CQ 码（不把群号/message id 交给 agent），再前置 L0 设定
+        prompt = for_agent(text)
+        if self.persona is not None:
+            prompt = self.persona.prompt_block() + "\n\n" + prompt
+        result = self.sessions.ask(self.bucket, prompt, timeout=self.timeout)
+
+        violations = self.persona.audit(result.text) if self.persona else []
+        record = {"ask": text, **result.to_dict(),
+                  "persona_digest": getattr(self.persona, "digest", ""),
+                  "persona_version": getattr(self.persona, "version", 0)}
+        if violations:
+            record["violations"] = violations
         self.history.append(record)
-        key = f"{self.bucket}-{len(self.history):04d}"
+
+        key = f"{self.bucket}-{self.run_id}-{len(self.history):04d}"
         if self.cold is not None:
             self.cold.put("exchange", key, record, producer=f"qq:{self.bucket}")
         if self.hot is not None:
@@ -398,12 +417,19 @@ class AcpBackedChat:
             self.hot.put(f"exchange:{key}",
                          {"ask": record["ask"][:80], "ok": record["ok"],
                           "seconds": record.get("seconds"),
+                          "persona": getattr(self.persona, "digest", ""),
                           "ref": f"exchange/{key}"},
                          ttl_s=self.hot_ttl_s)
+
         reply = result.text
         if not result.ok and not reply:
             reply = f"（agent 没有给出回答：{result.stop_reason}）"
+        if violations:
+            # 违反 L0 不静默通过：记下来，并换成安全话术
+            print(f"[审计] 违反设定 {violations}，回复已替换", flush=True)
+            reply = "（这条回复违反了设定，已拦下。换个问法或稍后再试。）"
         return {"reply": reply, "ok": result.ok,
                 "stop_reason": result.stop_reason,
                 "seconds": result.seconds,
+                "audit": violations,
                 "cost_note": "常驻 ACP，无冷启动"}
