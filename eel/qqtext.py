@@ -1,34 +1,61 @@
-"""QQ 消息进 agent 之前的清洗。
+"""QQ 消息进 agent 之前的渲染：**给身份，不给 message_id**。
 
-## 为什么必须清洗
+## 两个必须解决的老问题
 
-`raw_message` 里带 CQ 码：`[CQ:at,qq=242649208]`、`[CQ:reply,id=123]`。
-把它们原样交给 agent，会传递两个危险信息：
+1. **不知道谁在说话**：群里有好几个人，agent 只能看到一串文字，分不清谁是谁。
+2. **只有纯文本**：图片、表情、@、引用全部丢掉。
 
-1. **"这是 QQ 群"** —— agent 会试图自己回复；
-2. **群号/message id** —— 它调 `send_group_msg` 时能构造出合法的引用回复。
+## 为什么当初会丢
 
-实测后果：真实群消息被回复了**两遍**（一遍我们的桥发的纯文本，一遍 agent 自己发的引用回复）。
-合成事件（没有 CQ 码、没有群背景）只回一遍——这就是证据。
+为了防 agent 自己调 OneBot API 发消息，我把 CQ 码整个洗掉了。
+但 CQ 码里混着两类东西：
 
-## 清洗原则
+| 该给的 | 不该给的 |
+|---|---|
+| 发送者昵称、群号、消息类型 | `message_id`（能构造引用回复的钥匙） |
+| 图片 URL、表情 id、@ 对象 | 原始 CQ 串（它可能照着拼一条发出去） |
 
-- 去掉 CQ 码，只留人能读的文本；
-- **不告诉** agent 任何 QQ 标识（群号、QQ 号、message id）；
-- 明确告知：回复由桥发送，你不需要也不能自己发。
+所以正确做法不是"全删"，是**结构化成文本**：给身份与内容，不给可复用的发送凭据。
+
+## 渲染结果
+
+```
+（桥接说明…）
+
+[场景] 群聊 263735866 · 发送者 菲尔摩杰格(2651208410)
+[内容] 这图什么意思 [图片 https://…] [表情 178]
+```
+
+私聊时场景写成 `私聊 · 发送者 昵称(QQ)`。
 """
 
 from __future__ import annotations
 
 import re
 
-CQ = re.compile(r"\[CQ:[^\]]*\]")
+CQ = re.compile(r"\[CQ:([^\],]+)((?:,[^\]]*)?)\]")
 
 FRAME = (
     "（你正在通过一个消息桥接回复。你的最终回答会被桥自动发送给对方，"
     "你不需要、也不应该自己调用任何消息发送接口或命令。"
-    "直接给出要发给对方的正文即可。）"
+    "直接给出要发给对方的正文即可。"
+    "图片等媒体已存到本地路径，可用读图工具查看。）"
 )
+
+_FRAME_HEAD = "（你正在通过一个消息桥接回复"
+
+# 消息段里值得转成文字的类型；其余忽略，不猜
+SEGMENT_LABELS = {
+    "image": "图片",
+    "face": "表情",
+    "mface": "表情",
+    "record": "语音",
+    "video": "视频",
+    "file": "文件",
+    "forward": "合并转发",
+    "json": "卡片",
+    "xml": "卡片",
+}
 
 
 def collapse_blank_lines(text: str, max_blank: int = 1) -> str:
@@ -62,16 +89,64 @@ def collapse_blank_lines(text: str, max_blank: int = 1) -> str:
 
 
 def strip_cq(text: str) -> str:
-    """去掉 CQ 码，并压掉多余空白。"""
+    """去掉 CQ 码，压掉多余空白。"""
     cleaned = CQ.sub(" ", text or "")
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
 
 
-def for_agent(text: str) -> str:
-    """给 agent 的最终输入：清洗 + 明确边界。"""
-    body = strip_cq(text)
-    if not body:
-        body = "（对方发来了一条只有表情或图片的消息）"
-    return f"{FRAME}\n\n{body}"
+def render_segments(segments, fallback_text: str = "") -> str:
+    """把消息段转成可读文本：文字原样，其他类型标出来并带可用凭据。"""
+    parts: list[str] = []
+    for segment in segments or []:
+        kind = str(segment.get("type") or "")
+        data = segment.get("data") or {}
+        if kind == "text":
+            text = strip_cq(str(data.get("text") or ""))
+            if text:
+                parts.append(text)
+        elif kind == "at":
+            target = str(data.get("qq") or "")
+            parts.append("@所有人" if target == "all" else f"@({target})")
+        elif kind == "reply":
+            parts.append("[回复某条消息]")
+        else:
+            label = SEGMENT_LABELS.get(kind)
+            if not label:
+                continue
+            local = str(data.get("local") or "")
+            detail = (f"本地 {local}" if local
+                      else str(data.get("url") or data.get("file")
+                               or data.get("id") or ""))
+            parts.append(f"[{label} {detail}]".replace(" ]", "]") if detail
+                         else f"[{label}]")
+    if not parts:
+        text = strip_cq(fallback_text)
+        return text or "（对方发来了一条空消息）"
+    return " ".join(parts)
+
+
+def render(incoming) -> str:
+    """带场景与身份的完整输入。"""
+    if incoming.scope == "group":
+        scene = f"群聊 {incoming.peer_id}"
+    else:
+        scene = "私聊"
+    who = incoming.sender_name or ""
+    uid = incoming.user_id
+    header = f"[场景] {scene} · 发送者 {who}({uid})" if who else \
+             f"[场景] {scene} · 发送者 QQ {uid}"
+    body = render_segments(incoming.segments, incoming.text)
+    return f"{FRAME}\n\n{header}\n[内容] {body}"
+
+
+def for_agent(text) -> str:
+    """统一入口：Incoming 会被渲染；已渲染过的字符串原样返回（幂等）。"""
+    if hasattr(text, "segments") and hasattr(text, "scope"):
+        return render(text)
+    text = str(text or "")
+    if text.startswith(_FRAME_HEAD):
+        return text                       # 已经渲染过，别再套一层
+    body = strip_cq(text) or "（对方发来了一条只有表情或图片的消息）"
+    return f"{FRAME}\n\n[内容] {body}"

@@ -278,7 +278,8 @@ def main() -> int:
 
     bot = Bot(client, session_factory, allowlist=allow,
               notify_denied=args.notify_denied,
-              send_mode="never" if args.dry_run else args.send)
+              send_mode="never" if args.dry_run else args.send,
+              media_dir=data_dir / "media")
     print(f"发送策略：{bot.send_mode}"
           + ("（桥不发送，等 agent 自己发）" if bot.send_mode == "never" else ""))
     if args.dry_run:

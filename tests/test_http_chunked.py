@@ -67,8 +67,12 @@ class TestChunkedBody(unittest.TestCase):
             "user_id": 42, "self_id": 1, "message_id": 1,
             "raw_message": "你好"})
         self.assertEqual(code, 200)
-        self.assertEqual(self.chat.seen, ["你好"],
+        self.assertEqual(len(self.chat.seen), 1,
                          "chunked body 必须被读出来，否则消息全丢")
+        payload = self.chat.seen[0]
+        # Bot 现在传的是 Incoming（带发送者与消息段），正文在 .text 里
+        text = payload.text if hasattr(payload, "text") else str(payload)
+        self.assertEqual(text, "你好")
 
 
 def _allow_all():

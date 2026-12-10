@@ -61,6 +61,9 @@ class ChatSession:
 
     # ---- 一轮对话 ----
     def say(self, user_text: str) -> dict[str, Any]:
+        from .qqtext import for_agent
+
+        user_text = for_agent(user_text)
         self.memory.record("user", user_text)
         prompt = self.build_prompt(user_text)
         reply = self.call(prompt)

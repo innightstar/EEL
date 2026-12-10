@@ -28,6 +28,7 @@ HTTP 调接口发消息。所以「接入 QQ」= 「实现一个 OneBot 客户�
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import time
 import urllib.error
 import urllib.request
@@ -51,6 +52,9 @@ class Incoming:
     message_id: int | str = ""
     self_id: int = 0
     raw: dict[str, Any] = field(default_factory=dict)
+    # 谁发的：群名片优先，其次昵称。没有它就分不清群里是谁在说话。
+    sender_name: str = ""
+    segments: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_self(self) -> bool:
@@ -70,12 +74,17 @@ def parse_event(event: dict[str, Any]) -> Incoming | None:
     text = event.get("raw_message")
     if text is None:
         text = _flatten(event.get("message"))
+    sender = event.get("sender") or {}
+    sender_name = str(sender.get("card") or sender.get("nickname") or "").strip()
+    message = event.get("message")
+    segments = [seg for seg in message if isinstance(seg, dict)] \
+        if isinstance(message, list) else []
     return Incoming(scope=scope, peer_id=int(peer),
                     user_id=int(event.get("user_id") or 0),
                     text=str(text or "").strip(),
                     message_id=event.get("message_id", ""),
                     self_id=int(event.get("self_id") or 0),
-                    raw=event)
+                    raw=event, sender_name=sender_name, segments=segments)
 
 
 def _flatten(message: Any) -> str:
@@ -167,6 +176,7 @@ class Bot:
     #   auto   —— 只在"最近历史里没有这句"时发（保证有且仅有一条）
     #   always —— 桥总是发（默认老行为）
     send_mode: str = "auto"
+    media_dir: Path | None = None    # 图片/文件落到这里，agent 才能本地读取
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
@@ -205,9 +215,12 @@ class Bot:
         print(f"[收到] {incoming.scope} {incoming.peer_id} "
               f"mid={incoming.message_id} len={len(incoming.text)}", flush=True)
 
+        if self.media_dir is not None:
+            self._cache_media(incoming)
         session = self.session_for(incoming)
         try:
-            out = session.say(incoming.text)
+            # 传整个 Incoming：会话才知道谁发的、带没带图
+            out = session.say(incoming)
             reply = out["reply"] if isinstance(out, dict) else str(out)
         except Exception as exc:              # 会话语义崩了，不能把 QQ 那边堵死
             self.errors.append(f"{type(exc).__name__}: {exc}")
@@ -242,6 +255,36 @@ class Bot:
             return {"ok": False, "error": str(exc), "reply": reply}
         self.handled += 1
         return {"ok": True, "reply": reply, "sent": sent}
+
+    def _cache_media(self, incoming: Incoming) -> None:
+        """把图片等媒体下到本地，并在消息段里补 `local` 路径。
+
+        为什么必须落盘：ACP 只传文本，模型看不到图；给了本地路径它才能用
+        读图工具真的看。下载失败就保留原 URL，不假装成功。
+        """
+        import hashlib
+        import urllib.request
+
+        base = Path(self.media_dir)
+        base.mkdir(parents=True, exist_ok=True)
+        for segment in incoming.segments:
+            if segment.get("type") != "image":
+                continue
+            data = segment.setdefault("data", {})
+            url = str(data.get("url") or "")
+            if not url.startswith("http"):
+                continue
+            suffix = Path(url.split("?")[0]).suffix or ".png"
+            name = hashlib.sha1(url.encode()).hexdigest()[:12] + suffix
+            target = base / name
+            if not target.exists():
+                try:
+                    with urllib.request.urlopen(url, timeout=15) as resp:
+                        target.write_bytes(resp.read())
+                except Exception as exc:
+                    self.errors.append(f"图片下载失败：{exc}")
+                    continue
+            data["local"] = str(target)
 
     def stats(self) -> dict[str, Any]:
         return {"handled": self.handled, "skipped": self.skipped,
@@ -296,7 +339,13 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
             except json.JSONDecodeError:
                 self._reply(400, {"ok": False, "error": "bad json"})
                 return
-            result = bot.handle(event)
+            try:
+                result = bot.handle(event)
+            except Exception as exc:          # 单个事件出错不能拖垮服务
+                bot.errors.append(f"handle 异常：{type(exc).__name__}: {exc}")
+                print(f"[错误] 处理事件时异常：{type(exc).__name__}: {exc}",
+                      flush=True)
+                result = {"ok": False, "error": str(exc)}
             print(f"[处理] ok={result.get('ok')} "
                   f"skipped={result.get('skipped', '-')} "
                   f"reply={str(result.get('reply', ''))[:40]!r}", flush=True)
@@ -317,6 +366,10 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
     print(f"OneBot 上报地址：http://{host}:{port}/  （填到桥的 HTTP 上报里）")
     try:
         while not stop():
-            httpd.handle_request()            # 一次一条，便于 Ctrl-C
+            try:
+                httpd.handle_request()        # 一次一条，便于 Ctrl-C
+            except Exception as exc:          # 跑完这一条继续，不退出
+                print(f"[错误] 请求循环异常：{type(exc).__name__}: {exc}",
+                      flush=True)
     finally:
         httpd.server_close()

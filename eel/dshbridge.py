@@ -202,9 +202,11 @@ class DshBackedChat:
         self.cold = cold
         self.history: list[dict[str, Any]] = []
 
-    def say(self, text: str) -> dict[str, Any]:
+    def say(self, text: Any) -> dict[str, Any]:
+        raw_text = getattr(text, "text", None) or (
+            text if isinstance(text, str) else str(text))
         result = self.sessions.ask(self.bucket, for_agent(text))
-        record = {"ask": text, **result.to_dict()}
+        record = {"ask": raw_text, **result.to_dict()}
         self.history.append(record)
         if self.cold is not None:
             self.cold.put("exchange", f"{self.bucket}-{len(self.history):04d}",

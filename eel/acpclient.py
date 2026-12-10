@@ -396,15 +396,18 @@ class AcpBackedChat:
         self.timeout = timeout
         self.history: list[dict[str, Any]] = []
 
-    def say(self, text: str) -> dict[str, Any]:
-        # 清洗 CQ 码（不把群号/message id 交给 agent），再前置 L0 设定
+    def say(self, text: Any) -> dict[str, Any]:
+        # text 可能是 Incoming（带发送者与消息段）或普通字符串
+        raw_text = getattr(text, "text", None) or (
+            text if isinstance(text, str) else str(text))
+        # 渲染成"带身份、不带 message_id"的输入，再前置 L0 设定
         prompt = for_agent(text)
         if self.persona is not None:
             prompt = self.persona.prompt_block() + "\n\n" + prompt
         result = self.sessions.ask(self.bucket, prompt, timeout=self.timeout)
 
         violations = self.persona.audit(result.text) if self.persona else []
-        record = {"ask": text, **result.to_dict(),
+        record = {"ask": raw_text, **result.to_dict(),
                   "persona_digest": getattr(self.persona, "digest", ""),
                   "persona_version": getattr(self.persona, "version", 0)}
         if violations:
@@ -417,7 +420,7 @@ class AcpBackedChat:
         # 对抗校验：独立上下文找茬，最多重写一次（防两边互相抬杠）
         if self.adversary is not None and reply.strip() and not violations:
             critique = self.adversary.review(
-                question=text, reply=reply,
+                question=raw_text, reply=reply,
                 persona_block=(self.persona.prompt_block()
                                if self.persona is not None else ""))
             record["adversary"] = critique.to_dict()
