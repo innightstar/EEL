@@ -58,6 +58,7 @@ from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
 from eel.adversary import Adversary  # noqa: E402
 from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
+from eel.memory import MemoryStore  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.vision import VisionConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
@@ -118,6 +119,8 @@ def main() -> int:
                     help="单条消息的 DSH 运行超时（秒）")
     ap.add_argument("--acp-patch", default=str(ROOT / "specs" / "acp-image.patch.yml"),
                     help="覆盖 acp profile（让模型声明图片输入）")
+    ap.add_argument("--memory", choices=("on", "off"), default="on",
+                    help="记忆：每轮评估并落盘（L3 jsonl + L2 Redis 镜像）")
     ap.add_argument("--amend", choices=("on", "off"), default="on",
                     help="开放设定层：/amend 改宪法，/revert 回退（默认开）")
     ap.add_argument("--amend-cooldown", type=int, default=600,
@@ -174,6 +177,17 @@ def main() -> int:
         else:
             print("对抗校验：关")
 
+        memory = None
+        memory_call = None
+        if args.memory == "on":
+            memory = MemoryStore(data_dir / "memory", hot=hot)
+            from integrations.deepseek import make_caller
+
+            memory_call = make_caller()
+            print(f"记忆：开（L3 {memory.root} · L2 镜像 {hot.name}）")
+        else:
+            print("记忆：关")
+
         persona = None
         if args.persona:
             persona = load_persona(args.persona)
@@ -193,7 +207,9 @@ def main() -> int:
                                               cold_for(bucket),
                                               timeout=args.agent_timeout,
                                               hot=hot, persona=persona,
-                                              adversary=adversary)
+                                              adversary=adversary,
+                                              memory=memory,
+                                              memory_call=memory_call)
             return cache[bucket]
 
         evolve_bridge = None

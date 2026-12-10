@@ -446,13 +446,21 @@ class AcpBackedChat:
     def __init__(self, bucket: str, sessions: AcpSessions,
                  cold: Any = None, timeout: float = 300.0,
                  hot: Any = None, hot_ttl_s: int = 3600,
-                 persona: Any = None, adversary: Any = None) -> None:
+                 persona: Any = None, adversary: Any = None,
+                 memory: Any = None, memory_call: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
         self.hot = hot            # L2：热引用（Redis 或文件，带 TTL）
         self.persona = persona    # L0：监管层设定，每轮原样注入、不参与折叠
         self.adversary = adversary  # 对抗裁判：回复先过一遍找茬，最多重写一次
+        self.memory = memory        # 记忆库（L3 jsonl + L2 镜像）
+        self.memory_call = memory_call   # 抽取记忆用的模型调用
+        self.memory_scope = bucket
+        from .memory_rules import MemoryDebt
+
+        self.debt = MemoryDebt()
+        self.memory_saved = 0
         # L3 的键必须全局唯一：只用进程内计数器的话，bot 一重启就从 0001 重写，
         # 把上一次的记录**覆盖**掉（实测丢过数据）。加 run_id 才是只追加。
         # 时间戳 + 随机后缀：只靠秒级时间戳，同一秒内重建两个实例仍会撞
@@ -462,6 +470,39 @@ class AcpBackedChat:
         self.timeout = timeout
         self.history: list[dict[str, Any]] = []
 
+    def _remember(self, user_text: str, reply: str,
+                  record: dict[str, Any]) -> None:
+        """R1 每轮必评 + R2 声明句必解释。"""
+        from .memory_rules import extract, force_extract, looks_declarative
+
+        result = extract(user_text, reply, self.memory_call)
+        if result.error:
+            record["memory"] = {"error": result.error}
+            return
+        saved = 0
+        for candidate in result.memories:
+            memory, errors = self.memory.add(candidate, self.memory_scope,
+                                             source=record.get("ask", "")[:40])
+            if memory is not None and not errors:
+                saved += 1
+
+        declarative = looks_declarative(user_text)
+        if saved == 0 and declarative:
+            # 有陈述却没抽到：强制再来一次，不许"看起来没有"就跳过
+            forced = force_extract(user_text, self.memory_call)
+            for candidate in forced.memories:
+                memory, errors = self.memory.add(
+                    candidate, self.memory_scope, source="forced")
+                if memory is not None and not errors:
+                    saved += 1
+
+        self.memory_saved += saved
+        state = self.debt.note(saved, declarative)
+        record["memory"] = {"saved": saved, "state": state,
+                            **result.to_dict()}
+        print(f"[记忆] 存 {saved} 条 · {state}"
+              f"（欠账 {self.debt.count}）", flush=True)
+
     def say(self, text: Any) -> dict[str, Any]:
         # text 可能是 Incoming（带发送者与消息段）或普通字符串
         raw_text = getattr(text, "text", None) or (
@@ -470,6 +511,14 @@ class AcpBackedChat:
         prompt = for_agent(text)
         if self.persona is not None:
             prompt = self.persona.prompt_block() + "\n\n" + prompt
+        # 记忆注入：存了不注入等于没存
+        if self.memory is not None:
+            block = self.memory.render_block(self.memory_scope, raw_text)
+            if block:
+                prompt = block + "\n\n" + prompt
+            hint = self.debt.hint()
+            if hint:
+                prompt = hint + "\n\n" + prompt
         # 原生图片：ACP 声明支持时才传，否则用文字描述（已在消息段里）
         images: list[Path] = []
         server = getattr(self.sessions, "server", None)
@@ -532,6 +581,8 @@ class AcpBackedChat:
             reply = "（这条回复违反了设定，已拦下。换个问法或稍后再试。）"
 
         record["reply"] = reply[:400]
+        if self.memory is not None and self.memory_call is not None:
+            self._remember(raw_text, reply, record)
         self.history.append(record)
 
         key = f"{self.bucket}-{self.run_id}-{len(self.history):04d}"
