@@ -31,6 +31,36 @@ FRAME = (
 )
 
 
+def collapse_blank_lines(text: str, max_blank: int = 1) -> str:
+    """把连续空行压缩到至多 ``max_blank`` 个，其余内容原样保留。
+
+    空行指只含空白字符的行；保留的是这一串空行中最前面的几个，
+    行尾是否带换行也保持不变。
+    """
+    if max_blank < 0:
+        raise ValueError("max_blank 必须 >= 0")
+
+    text = text or ""
+    ends_with_newline = text.endswith("\n")
+    lines = text.split("\n")
+    if ends_with_newline:
+        lines.pop()  # 末尾的 "" 只是最后一个换行符的产物，不是一行
+
+    kept: list[str] = []
+    blank_run = 0
+    for line in lines:
+        if line.strip():
+            blank_run = 0
+            kept.append(line)
+        else:
+            blank_run += 1
+            if blank_run <= max_blank:
+                kept.append(line)
+
+    result = "\n".join(kept)
+    return result + "\n" if ends_with_newline else result
+
+
 def strip_cq(text: str) -> str:
     """去掉 CQ 码，并压掉多余空白。"""
     cleaned = CQ.sub(" ", text or "")

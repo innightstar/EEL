@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from eel.qqtext import for_agent, strip_cq  # noqa: E402
+from eel.qqtext import collapse_blank_lines, for_agent, strip_cq  # noqa: E402
 
 
 class TestStripCq(unittest.TestCase):
@@ -25,6 +25,16 @@ class TestStripCq(unittest.TestCase):
     def test_multiline_kept_but_compressed(self):
         text = "第一行\n\n\n\n第二行"
         self.assertEqual(strip_cq(text), "第一行\n\n第二行")
+
+
+class TestCollapseBlankLines(unittest.TestCase):
+    def test_consecutive_blank_lines_are_collapsed(self):
+        text = "第一行\n\n\n\n第二行"
+        self.assertEqual(collapse_blank_lines(text), "第一行\n\n第二行")
+        self.assertEqual(collapse_blank_lines(text, max_blank=2), "第一行\n\n\n第二行")
+        self.assertEqual(collapse_blank_lines("a\n\n\nb", max_blank=0), "a\nb")
+        # 只有单个空行、以及行尾换行，都不该被改动
+        self.assertEqual(collapse_blank_lines("a\n\nb\n"), "a\n\nb\n")
 
 
 class TestForAgent(unittest.TestCase):

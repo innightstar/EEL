@@ -52,6 +52,8 @@ from eel.allowlist import AllowList  # noqa: E402
 from eel.acpclient import AcpBackedChat, AcpServer, AcpSessions  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
 from eel.dshbridge import DshBackedChat, DshRunner, PeerSessions  # noqa: E402
+from eel.evolve import Evolver  # noqa: E402
+from eel.evolve_chat import EvolveBridge  # noqa: E402
 from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
 from eel.adversary import Adversary  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
@@ -111,6 +113,10 @@ def main() -> int:
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
                     help="单条消息的 DSH 运行超时（秒）")
+    ap.add_argument("--evolve", choices=("on", "off"), default="on",
+                    help="自进化：允许 /evolve 让 agent 改 EEL（副本+测试+落地）")
+    ap.add_argument("--evolve-timeout", type=int, default=900,
+                    help="一次进化任务的超时（秒）")
     ap.add_argument("--adversary", choices=("on", "off"), default="on",
                     help="对抗校验：回复先过裁判，不合格重写一次（默认开）")
     ap.add_argument("--persona",
@@ -179,7 +185,24 @@ def main() -> int:
                                               adversary=adversary)
             return cache[bucket]
 
-        session_factory = acp_factory
+        evolve_bridge = None
+        if args.evolve == "on":
+            evolver = Evolver(ROOT, python=sys.executable)
+            evolve_bridge = EvolveBridge(evolver, server,
+                                         timeout=args.evolve_timeout)
+            print(f"自进化：开（副本目录 {evolver.root}）")
+            print("  禁区：" + "、".join(("specs/eel-persona*.json",
+                                          "eel/persona.py", "eel/evolve.py")))
+        else:
+            print("自进化：关")
+
+        def guarded_factory(incoming):
+            if evolve_bridge is not None and evolve_bridge.matches(
+                    incoming.text):
+                return evolve_bridge
+            return acp_factory(incoming)
+
+        session_factory = guarded_factory
         print("后端：常驻 ACP（一个 DSH 进程，多会话，无冷启动）")
         print(f"  会话表：{data_dir / 'acp' / 'acp-sessions.json'}")
         print(f"  单条超时：{args.agent_timeout}s")
