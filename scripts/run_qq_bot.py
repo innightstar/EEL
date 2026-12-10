@@ -52,7 +52,7 @@ from eel.allowlist import AllowList  # noqa: E402
 from eel.acpclient import AcpBackedChat, AcpServer, AcpSessions  # noqa: E402
 from eel.chat import ChatSession  # noqa: E402
 from eel.dshbridge import DshBackedChat, DshRunner, PeerSessions  # noqa: E402
-from eel.chatmem import FileHot, MemoryConfig  # noqa: E402
+from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
 
@@ -109,6 +109,8 @@ def main() -> int:
                     help="dsh 后端的权限预设（默认 workspace-write，不给全盘）")
     ap.add_argument("--agent-timeout", type=int, default=300,
                     help="单条消息的 DSH 运行超时（秒）")
+    ap.add_argument("--hot-backend", choices=("auto", "redis", "file"),
+                    default="auto", help="L2 热记忆后端（默认自动选 Redis）")
     ap.add_argument("--send", choices=("never", "auto", "always"),
                     default="never",
                     help="桥是否主动发送：never=不发（默认，agent 自己会发）；"
@@ -137,6 +139,8 @@ def main() -> int:
     elif args.backend == "acp":
         server = AcpServer(init_timeout=90)
         sessions = AcpSessions(server, data_dir / "acp")
+        hot = make_hot(data_dir / "hot.jsonl", backend=args.hot_backend)
+        print(f"L2 热记忆：{hot.name}（Redis 可用时自动用 Redis）")
 
         def cold_for(bucket: str):
             return Workspace(data_dir / "cold" / bucket)
@@ -148,7 +152,8 @@ def main() -> int:
             if bucket not in cache:
                 cache[bucket] = AcpBackedChat(bucket, sessions,
                                               cold_for(bucket),
-                                              timeout=args.agent_timeout)
+                                              timeout=args.agent_timeout,
+                                              hot=hot)
             return cache[bucket]
 
         session_factory = acp_factory

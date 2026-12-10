@@ -47,7 +47,7 @@ class HotStore(Protocol):
 
     def put(self, key: str, value: dict[str, Any], ttl_s: int) -> None: ...
     def get(self, key: str) -> dict[str, Any] | None: ...
-    def keys(self) -> list[str]: ...
+    def keys(self, pattern: str = "*") -> list[str]: ...
     def drop(self, key: str) -> None: ...
 
 
@@ -99,9 +99,12 @@ class FileHot:
                 return row["value"]
         return None
 
-    def keys(self) -> list[str]:
+    def keys(self, pattern: str = "*") -> list[str]:
         now = time.time()
-        return [r["key"] for r in self._rows() if r["expires_at"] > now]
+        keys = [r["key"] for r in self._rows() if r["expires_at"] > now]
+        if pattern in ("", "*"):
+            return keys
+        return [k for k in keys if k.startswith(pattern)]
 
     def drop(self, key: str) -> None:
         self._rewrite([r for r in self._rows() if r["key"] != key])
@@ -135,8 +138,13 @@ class RedisHot:
         raw = self._client.get(key)
         return json.loads(raw) if raw else None
 
-    def keys(self) -> list[str]:
-        return list(self._client.keys("turn-*"))
+    def keys(self, pattern: str = "*") -> list[str]:
+        # Redis 的 KEYS 是 glob：`probe:` 只匹配字面量，不是前缀。
+        # 我们的语义是"前缀"，所以要补 `*`——否则永远拿到空列表。
+        glob = pattern or "*"
+        if not any(ch in glob for ch in "*?["):
+            glob += "*"
+        return [k for k in self._client.keys(glob)]
 
     def drop(self, key: str) -> None:
         self._client.delete(key)
@@ -273,3 +281,30 @@ class TieredMemory:
                 "demoted": len(self.demoted),
                 "hot_keys": len(self.hot.keys()),
                 "saving_ratio": (1 - self.context_tokens() / full) if full else 0.0}
+
+
+def redis_available(url: str = "redis://127.0.0.1:6379/0",
+                    timeout: float = 1.0) -> bool:
+    """探测 Redis：连不上就返回 False，**不抛异常**。"""
+    try:
+        import redis  # type: ignore
+    except ImportError:
+        return False
+    try:
+        client = redis.Redis.from_url(url, socket_connect_timeout=timeout,
+                                      socket_timeout=timeout)
+        return bool(client.ping())
+    except Exception:
+        return False
+
+
+def make_hot(path: Path | str, url: str = "redis://127.0.0.1:6379/0",
+             backend: str = "auto") -> HotStore:
+    """选 L2 后端：auto → Redis 可用就用 Redis，否则用本地文件。
+
+    为什么 auto 而不是硬要 Redis：记忆层不该让整个机器人起不来。
+    Redis 挂了仍能对话（退化成单机热缓存），只是跨进程共享没了。
+    """
+    if backend == "redis" or (backend == "auto" and redis_available(url)):
+        return RedisHot(url=url)
+    return FileHot(Path(path))

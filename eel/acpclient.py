@@ -376,10 +376,13 @@ class AcpBackedChat:
     """
 
     def __init__(self, bucket: str, sessions: AcpSessions,
-                 cold: Any = None, timeout: float = 300.0) -> None:
+                 cold: Any = None, timeout: float = 300.0,
+                 hot: Any = None, hot_ttl_s: int = 3600) -> None:
         self.bucket = bucket
         self.sessions = sessions
-        self.cold = cold
+        self.cold = cold          # L3：完整记录（只追加）
+        self.hot = hot            # L2：热引用（Redis 或文件，带 TTL）
+        self.hot_ttl_s = hot_ttl_s
         self.timeout = timeout
         self.history: list[dict[str, Any]] = []
 
@@ -387,9 +390,16 @@ class AcpBackedChat:
         result = self.sessions.ask(self.bucket, text, timeout=self.timeout)
         record = {"ask": text, **result.to_dict()}
         self.history.append(record)
+        key = f"{self.bucket}-{len(self.history):04d}"
         if self.cold is not None:
-            self.cold.put("exchange", f"{self.bucket}-{len(self.history):04d}",
-                          record, producer=f"qq:{self.bucket}")
+            self.cold.put("exchange", key, record, producer=f"qq:{self.bucket}")
+        if self.hot is not None:
+            # L2 只留"够用来回忆"的东西：问句摘要 + 是否成功 + L3 指针
+            self.hot.put(f"exchange:{key}",
+                         {"ask": record["ask"][:80], "ok": record["ok"],
+                          "seconds": record.get("seconds"),
+                          "ref": f"exchange/{key}"},
+                         ttl_s=self.hot_ttl_s)
         reply = result.text
         if not result.ok and not reply:
             reply = f"（agent 没有给出回答：{result.stop_reason}）"
