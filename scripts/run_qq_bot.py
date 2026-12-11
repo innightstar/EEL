@@ -148,6 +148,9 @@ def main() -> int:
     ap.add_argument("--persona",
                     default=str(ROOT / "specs" / "eel-persona.json"),
                     help="L0 设定文件（监管层持有，执行层只读）")
+    ap.add_argument("--hot-sentinel", default="",
+                    help="用 Redis Sentinel 发现主，如 127.0.0.1:26379,127.0.0.1:26380")
+    ap.add_argument("--master-name", default="eel-master")
     ap.add_argument("--hot-backend", choices=("auto", "redis", "file"),
                     default="auto", help="L2 热记忆后端（默认自动选 Redis）")
     ap.add_argument("--send", choices=("never", "auto", "always"),
@@ -180,7 +183,20 @@ def main() -> int:
         print(f"ACP 图片能力：{'支持' if server.image_supported else '不支持'}"
               f"（patch={args.acp_patch or '无'}）")
         sessions = AcpSessions(server, data_dir / "acp")
-        hot = make_hot(data_dir / "hot.jsonl", backend=args.hot_backend)
+        if args.hot_sentinel:
+            # 主从切换后写死的地址会连到"降级成从库的旧主"（写报 READONLY），
+            # 所以 L2 也按哨兵发现主。
+            from eel.redis_failover import FailoverRedis
+
+            pairs = []
+            for item in args.hot_sentinel.split(","):
+                host, _, port = item.strip().partition(":")
+                pairs.append((host, int(port)))
+            hot = FailoverRedis(pairs, args.master_name)
+            print(f"L2 热记忆：redis-sentinel（{args.hot_sentinel}，"
+                  f"主={hot.master_address()}）")
+        else:
+            hot = make_hot(data_dir / "hot.jsonl", backend=args.hot_backend)
         adversary = None
         if args.adversary == "on":
             from integrations.deepseek import make_caller

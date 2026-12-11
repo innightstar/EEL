@@ -15,6 +15,23 @@ from eel.chatmem import (  # noqa: E402
 )
 from eel.workspace import Workspace  # noqa: E402
 
+def master_hot():
+    """返回指向**当前主**的 RedisHot。
+
+    主从切换后 6379 可能是从库，写会报 READONLY；有哨兵就问哨兵，
+    没有就退回默认地址（单机模式）。
+    """
+    try:
+        from redis.sentinel import Sentinel as RedisSentinel
+
+        sentinel = RedisSentinel([("127.0.0.1", 26379),
+                                  ("127.0.0.1", 26380)], socket_timeout=1)
+        host, port = sentinel.discover_master("eel-master")
+        return RedisHot(url=f"redis://{host}:{port}/0")
+    except Exception:
+        return RedisHot()
+
+
 HAS_REDIS = redis_available()
 
 
@@ -49,7 +66,7 @@ class TestRedisHotLive(unittest.TestCase):
     """真连 Redis。没装服务时整类跳过，不让 CI 变红。"""
 
     def setUp(self):
-        self.hot = RedisHot()
+        self.hot = master_hot()
         for key in self.hot.keys("probe:"):
             self.hot.drop(key)
 

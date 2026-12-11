@@ -67,6 +67,32 @@ class RedisStore:
         return list(self._client.keys(pattern))
 
 
+class SentinelStore:
+    """用 FailoverRedis（哨兵发现）实现 Store 协议。"""
+
+    def __init__(self, sentinels: list[tuple[str, int]],
+                 master_name: str = "eel-master") -> None:
+        from .redis_failover import FailoverRedis
+
+        self._redis = FailoverRedis(sentinels, master_name)
+
+    def set_ex(self, key: str, value: str, ttl_s: int) -> None:
+        self._redis._call("set", key, value, ex=ttl_s)
+
+    def set_nx_ex(self, key: str, value: str, ttl_s: int) -> bool:
+        return bool(self._redis._call("set", key, value, ex=ttl_s, nx=True))
+
+    def get(self, key: str) -> str | None:
+        return self._redis._call("get", key)
+
+    def delete(self, *keys: str) -> None:
+        if keys:
+            self._redis._call("delete", *keys)
+
+    def keys(self, pattern: str) -> list[str]:
+        return list(self._redis._call("keys", pattern))
+
+
 @dataclass
 class SentinelConfig:
     interval_s: int = 10

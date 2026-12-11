@@ -22,7 +22,12 @@ if hasattr(sys.stdout, "reconfigure"):
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from eel.sentinel import RedisStore, Sentinel, SentinelConfig  # noqa: E402
+from eel.sentinel import (  # noqa: E402
+    RedisStore,
+    Sentinel,
+    SentinelConfig,
+    SentinelStore,
+)
 from run_daemon import (  # noqa: E402
     bot_processes,
     health,
@@ -41,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=int, default=10)
     parser.add_argument("--quorum", type=int, default=2)
     parser.add_argument("--redis", default="redis://127.0.0.1:6379/0")
+    parser.add_argument("--sentinel-addrs", default="",
+                        help="用 Redis Sentinel 发现主，如 127.0.0.1:26379,127.0.0.1:26380")
+    parser.add_argument("--master-name", default="eel-master")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -60,7 +68,15 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     try:
-        store = RedisStore(args.redis)
+        if args.sentinel_addrs:
+            pairs = []
+            for item in args.sentinel_addrs.split(","):
+                host, _, port = item.strip().partition(":")
+                pairs.append((host, int(port)))
+            store = SentinelStore(pairs, args.master_name)
+            log(f"使用 Redis Sentinel 发现主：{args.sentinel_addrs}")
+        else:
+            store = RedisStore(args.redis)
     except Exception as exc:
         log(f"Redis 不可用，哨兵无法仲裁：{exc}")
         return 2
