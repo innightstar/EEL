@@ -22,6 +22,7 @@ if hasattr(sys.stdout, "reconfigure"):
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from eel.keepawake import KeepAwake  # noqa: E402
 from eel.sentinel import (  # noqa: E402
     RedisStore,
     Sentinel,
@@ -49,11 +50,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sentinel-addrs", default="",
                         help="用 Redis Sentinel 发现主，如 127.0.0.1:26379,127.0.0.1:26380")
     parser.add_argument("--master-name", default="eel-master")
+    parser.add_argument("--keep-awake", choices=("on", "off"), default="on",
+                        help="阻止系统休眠（24/7 服务必需）")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
     load_env()
     token = read_napcat_token()
+
+    if args.keep_awake == "on":
+        KeepAwake().start()
 
     log_path = ROOT / "runs" / f"sentinel-{args.id}.log"
 

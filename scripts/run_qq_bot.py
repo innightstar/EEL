@@ -133,6 +133,9 @@ def main() -> int:
                     help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
     ap.add_argument("--gate-name", default="鲸鱼娘",
                     help="门控里用的 bot 名字")
+    ap.add_argument("--keep-awake", choices=("on", "off"),
+                    default="on",
+                    help="阻止系统休眠（24/7 服务必需）")
     ap.add_argument("--memory", choices=("on", "off"), default="on",
                     help="记忆：每轮评估并落盘（L3 jsonl + L2 Redis 镜像）")
     ap.add_argument("--amend", choices=("on", "off"), default="on",
@@ -366,6 +369,11 @@ def main() -> int:
         print(f"主动开口：{args.initiative}（p={args.initiative_prob}，"
               f"空闲 {args.initiative_idle}s，冷却 {args.initiative_cooldown}s，"
               f"群 {groups}）")
+
+    if getattr(args, "keep_awake", "off") == "on":
+        from eel.keepawake import KeepAwake
+
+        KeepAwake().start()
 
     bot = Bot(client, session_factory, allowlist=allow, gate=gate,
               ticker=ticker,
