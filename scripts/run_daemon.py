@@ -79,6 +79,37 @@ def bot_processes() -> list[int]:
     return [int(x) for x in out.split() if x.strip().isdigit()]
 
 
+def bot_process_age_s() -> float | None:
+    """最年轻的那个 bot 进程活了多久（秒）。没有进程返回 None。
+
+    用途：哨兵判断"死了"之前先看是不是**还在启动**——
+    启动期 /health 不通，误判会把它反复杀掉（实测踩过）。
+    """
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+             "Where-Object { $_.CommandLine -match 'run_qq_bot' } | "
+             "ForEach-Object { $_.CreationDate.ToString('o') }"],
+            capture_output=True, text=True, timeout=30).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
+    import datetime
+
+    ages = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            created = datetime.datetime.fromisoformat(line)
+        except ValueError:
+            continue
+        now = datetime.datetime.now(created.tzinfo)
+        ages.append((now - created).total_seconds())
+    return min(ages) if ages else None
+
+
 def health(port: int) -> dict | None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health",

@@ -407,7 +407,30 @@ class AcpSessions:
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in bucket)
         path = self.root / safe
         path.mkdir(parents=True, exist_ok=True)
+        # skill 是按**会话工作目录**找的（<cwd>/.dsh/skills）。每个任务目录都
+        # 单独存在，所以这里补一个指向共享 skills 的链接——否则 agent 会说
+        # "skill unknown"（实测踩过：eel-desktop 对它不可见）。
+        self._link_skills(path)
         return path
+
+    def _link_skills(self, path: Path) -> None:
+        source = Path(__file__).resolve().parent.parent / "skills"
+        if not source.is_dir():
+            return
+        target = path / ".dsh" / "skills"
+        if target.exists():
+            return
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not (target.parent).exists():
+                return
+            # 目录 junction：不需要管理员权限，删除时也不会动到源
+            import subprocess
+
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(target),
+                            str(source)], capture_output=True, timeout=20)
+        except Exception as exc:
+            print(f"[技能] 链接失败：{exc}", flush=True)
 
     def _mcp(self, bucket: str) -> list[dict[str, Any]] | None:
         if self.mcp_factory is None:

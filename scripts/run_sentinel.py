@@ -30,6 +30,7 @@ from eel.sentinel import (  # noqa: E402
     SentinelStore,
 )
 from run_daemon import (  # noqa: E402
+    bot_process_age_s,
     bot_processes,
     health,
     kill_bot,
@@ -52,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--master-name", default="eel-master")
     parser.add_argument("--keep-awake", choices=("on", "off"), default="on",
                         help="阻止系统休眠（24/7 服务必需）")
+    parser.add_argument("--startup-grace", type=int, default=90,
+                        help="bot 启动宽限秒数：期间 /health 不通也不算死")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -90,7 +93,13 @@ def main(argv: list[str] | None = None) -> int:
     def probe() -> bool:
         if not bot_processes():
             return False
-        return health(args.port) is not None
+        if health(args.port) is not None:
+            return True
+        # 启动中的进程 /health 还不通，不能算死——否则三个哨兵会把它反复杀掉
+        age = bot_process_age_s()
+        if age is not None and age < args.startup_grace:
+            return True
+        return False
 
     def restart() -> bool:
         if args.dry_run:
