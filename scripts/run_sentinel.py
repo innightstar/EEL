@@ -1,0 +1,106 @@
+"""跑一个哨兵节点。
+
+```bash
+python -u scripts/run_sentinel.py --id s1
+python -u scripts/run_sentinel.py --id s2
+python -u scripts/run_sentinel.py --id s3
+```
+
+三个进程各自探测，通过 Redis 投票；多数派才动手，只有 leader 执行重启。
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from eel.sentinel import RedisStore, Sentinel, SentinelConfig  # noqa: E402
+from run_daemon import (  # noqa: E402
+    bot_processes,
+    health,
+    kill_bot,
+    load_env,
+    notify_owner,
+    read_napcat_token,
+    start_bot,
+)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--id", required=True, help="节点名，如 s1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--interval", type=int, default=10)
+    parser.add_argument("--quorum", type=int, default=2)
+    parser.add_argument("--redis", default="redis://127.0.0.1:6379/0")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    load_env()
+    token = read_napcat_token()
+
+    log_path = ROOT / "runs" / f"sentinel-{args.id}.log"
+
+    def log(message: str) -> None:
+        line = f"[{time.strftime('%H:%M:%S')}] {message}"
+        print(line, flush=True)
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+
+    try:
+        store = RedisStore(args.redis)
+    except Exception as exc:
+        log(f"Redis 不可用，哨兵无法仲裁：{exc}")
+        return 2
+
+    def probe() -> bool:
+        if not bot_processes():
+            return False
+        return health(args.port) is not None
+
+    def restart() -> bool:
+        if args.dry_run:
+            log("[dry-run] 本该重启 bot")
+            return True
+        kill_bot()
+        return start_bot(args.port)
+
+    def notify(text: str) -> bool:
+        if args.dry_run:
+            log(f"[dry-run] 本该报信：{text[:80]}")
+            return True
+        return notify_owner(text, args.port, token)
+
+    config = SentinelConfig(interval_s=args.interval, quorum=args.quorum)
+    node = Sentinel(id=args.id, config=config, store=store, probe=probe,
+                    restart=restart, notify=notify, log=log)
+
+    log(f"哨兵 {args.id} 启动：interval={args.interval}s "
+        f"quorum={args.quorum} port={args.port} dry_run={args.dry_run}")
+
+    while True:
+        try:
+            action = node.tick()
+            log(f"[哨兵 {args.id}] {action}")
+        except KeyboardInterrupt:
+            log("退出")
+            return 0
+        except Exception as exc:
+            log(f"[哨兵 {args.id}] 周期异常：{type(exc).__name__}: {exc}")
+        time.sleep(max(1, args.interval))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
