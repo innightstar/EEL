@@ -92,7 +92,10 @@ def bot_command(port: int) -> list[str]:
     """和 start_bot.ps1 保持同一套参数，避免两条启动路径漂移。"""
     return [
         str(PYTHON), "-u", "scripts/run_qq_bot.py",
-        "--backend", "acp", "--send", "never", "--hot-backend", "auto",
+        "--backend", "acp", "--send", "never",
+        # L2 走哨兵发现：主从切换后写死的地址会连到只读从库（实测报 READONLY）
+        "--hot-sentinel", "127.0.0.1:26379,127.0.0.1:26380",
+        "--keep-awake", "on",
         "--adversary", "on", "--evolve", "on", "--amend", "on",
         "--memory", "on", "--group-gate", "semantic", "--gate-name", "鲸鱼娘",
         "--initiative", "off", "--port", str(port), "--host", "0.0.0.0",

@@ -201,6 +201,20 @@ class TieredMemory:
         self.turns: list[Turn] = []          # 进程内索引（L1 的骨架）
 
     # ---- 写入 ----
+    def _safe_put(self, key: str, value: dict[str, Any], ttl_s: int) -> None:
+        """L2 只是加速层：写失败（从库只读/网络抖动）不能影响回复。
+
+        实测踩过：主从切换后 RedisHot 连到只读从库，抛 ReadOnlyError，
+        整条回复变成"（内部错误，已记录）"。
+        """
+        try:
+            self.hot.put(key, value, ttl_s)
+        except Exception as exc:
+            self.hot_errors = getattr(self, "hot_errors", 0) + 1
+            if self.hot_errors <= 3:
+                print(f"[L2] 写入失败（已忽略）：{type(exc).__name__}: {exc}",
+                      flush=True)
+
     def record(self, role: str, text: str,
                artifacts: list[str] | None = None) -> Turn:
         turn = Turn(id=f"turn-{len(self.turns) + 1:03d}", role=role, text=text,
@@ -212,7 +226,7 @@ class TieredMemory:
                        "artifacts": turn.artifacts, "session": self.session},
                       producer=f"chat:{self.session}")
         # L2：热引用（摘要 + 指针），带 TTL
-        self.hot.put(turn.id, {"summary": turn.summary, "ref": f"turns/{turn.id}",
+        self._safe_put(turn.id, {"summary": turn.summary, "ref": f"turns/{turn.id}",
                                "session": self.session, "at": turn.at},
                      ttl_s=self.cfg.hot_ttl_s)
         self.turns.append(turn)
@@ -298,6 +312,37 @@ def redis_available(url: str = "redis://127.0.0.1:6379/0",
         return False
 
 
+def redis_role(url: str = "redis://127.0.0.1:6379/0") -> str:
+    """返回 'master' / 'slave' / ''（连不上）。"""
+    try:
+        import redis  # type: ignore
+
+        client = redis.Redis.from_url(url, decode_responses=True,
+                                      socket_timeout=1.5,
+                                      socket_connect_timeout=1.5)
+        info = client.info("replication")
+        return str(info.get("role") or "")
+    except Exception:
+        return ""
+
+
+def sentinel_master_url(sentinels: str = "127.0.0.1:26379,127.0.0.1:26380",
+                        master: str = "eel-master") -> str:
+    """向 Redis Sentinel 问当前主，返回可直接用的 URL；失败返回空串。"""
+    try:
+        from redis.sentinel import Sentinel as RedisSentinel
+
+        pairs = []
+        for item in sentinels.split(","):
+            host, _, port = item.strip().partition(":")
+            pairs.append((host, int(port)))
+        host, port = RedisSentinel(pairs, socket_timeout=1.5).discover_master(
+            master)
+        return f"redis://{host}:{port}/0"
+    except Exception:
+        return ""
+
+
 def make_hot(path: Path | str, url: str = "redis://127.0.0.1:6379/0",
              backend: str = "auto") -> HotStore:
     """选 L2 后端：auto → Redis 可用就用 Redis，否则用本地文件。
@@ -306,5 +351,15 @@ def make_hot(path: Path | str, url: str = "redis://127.0.0.1:6379/0",
     Redis 挂了仍能对话（退化成单机热缓存），只是跨进程共享没了。
     """
     if backend == "redis" or (backend == "auto" and redis_available(url)):
+        # 连上了不等于能写：主从切换后 6379 可能是只读从库。
+        # 先问哨兵要主；拿不到再自己看 role；是从库就退到文件后端，
+        # 绝不把一个写不进去的后端交出去。
+        master_url = sentinel_master_url()
+        if master_url:
+            url = master_url
+        elif redis_role(url) == "slave":
+            print(f"[L2] {url} 是只读从库，Redis Sentinel 不可用 → 退回文件后端",
+                  flush=True)
+            return FileHot(Path(path))
         return RedisHot(url=url)
     return FileHot(Path(path))
