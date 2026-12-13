@@ -103,6 +103,8 @@ class AcpServer:
         self.bin_path = str(bin_path or (Path(INSTALL) / "lib" / "bin.js"))
         self.profile = profile
         self._lock = threading.Lock()
+        # 串行化 prompt（聊天线程 + 探索线程共用一个 dsh 进程）
+        self._prompt_lock = threading.RLock()
         self._next_id = 0
         self._pending: dict[int, Queue] = {}
         self._notes: Queue = Queue()
@@ -181,6 +183,8 @@ class AcpServer:
 
     def call(self, method: str, params: dict[str, Any],
              timeout: float = 60.0) -> dict[str, Any]:
+        # 不能在这里加锁：读线程处理 session/request_permission 时也要 call，
+        # 主线程持锁等 prompt 响应 → 读线程等锁 → 死锁（实测挂死）。
         self._next_id += 1
         rid = self._next_id
         waiter: Queue = Queue()
@@ -191,7 +195,8 @@ class AcpServer:
             frame = waiter.get(timeout=timeout)
         except Empty:
             self._pending.pop(rid, None)
-            raise TimeoutError(f"{method} 超时 {timeout}s（stderr: {self.last_stderr}）")
+            raise TimeoutError(
+                f"{method} 超时 {timeout}s（stderr: {self.last_stderr}）")
         if "error" in frame:
             raise RuntimeError(f"{method} 失败：{frame['error']}")
         return frame.get("result") or {}
@@ -268,6 +273,16 @@ class AcpServer:
     def prompt(self, session_id: str, text: str,
                timeout: float = 300.0,
                images: list[Path] | None = None) -> PromptResult:
+        lock = getattr(self, "_prompt_lock", None)
+        if lock is None:
+            # 测试替身不走 __init__，没有这个锁；退化成直接执行
+            return self._prompt_locked(session_id, text, timeout, images)
+        with lock:
+            return self._prompt_locked(session_id, text, timeout, images)
+
+    def _prompt_locked(self, session_id: str, text: str,
+                       timeout: float = 300.0,
+                       images: list[Path] | None = None) -> PromptResult:
         """发一条 prompt，收齐流式更新，返回最终文本。
 
         `images` 走 ACP 原生内联图片（需要 initialize 声明 image: true）。

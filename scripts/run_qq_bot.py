@@ -60,6 +60,13 @@ from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
 from eel.behavior import Behaviour  # noqa: E402
 from eel.lorebook import Lorebook  # noqa: E402
+from eel.explore import (  # noqa: E402
+    Budget,
+    Explorer,
+    load_gaps,
+    pick_topics,
+    record_gap,
+)
 from eel.selfstory import StoryStore  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
@@ -170,6 +177,12 @@ def main() -> int:
                     help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
     ap.add_argument("--gate-name", default="鲸鱼娘",
                     help="门控里用的 bot 名字")
+    ap.add_argument("--explore", choices=("on", "off"), default="on",
+                    help="自主探索：空闲时自己查缺口并写入记忆/设定")
+    ap.add_argument("--explore-interval", type=int, default=900)
+    ap.add_argument("--explore-idle", type=int, default=600)
+    ap.add_argument("--explore-per-hour", type=int, default=3)
+    ap.add_argument("--explore-timeout", type=float, default=300)
     ap.add_argument("--behavior", choices=("on", "off"), default="on",
                     help="行为层：精力/情绪/好奇心影响回复的收放")
     ap.add_argument("--keep-awake", choices=("on", "off"),
@@ -438,6 +451,58 @@ def main() -> int:
     if ticker is not None:
         ticker.start()
         print(f"主动开口：已启动调度（每 {args.initiative_interval}s 检查一次）")
+
+    explorer = None
+    if args.explore == "on":
+        import tempfile as _tempfile
+        import threading as _threading
+
+        def _explore_ask(prompt: str) -> str:
+            """开一个独立会话去研究，不占用聊天会话。"""
+            cwd = _tempfile.mkdtemp(prefix="explore-")
+            sid = server.new_session(cwd)
+            result = server.prompt(sid, prompt, timeout=args.explore_timeout)
+            return result.text or ""
+
+        explorer = Explorer(
+            ask=_explore_ask, memory=memory, lore=lore, scope="self",
+            budget=Budget(max_per_hour=args.explore_per_hour),
+            min_idle_s=args.explore_idle,
+            idle_since=lambda: getattr(bot, "last_activity", 0.0))
+
+        def _explore_loop() -> None:
+            import time as _time
+
+            while True:
+                _time.sleep(args.explore_interval)
+                try:
+                    if not explorer.idle_enough():
+                        continue
+                    gaps = load_gaps("runs/gaps.jsonl", limit=10)
+                    gaps += story_store.load().known_gaps
+                    memories = []
+                    for path in sorted((data_dir / "memory").glob("*.jsonl")):
+                        for line in path.read_text(
+                                encoding="utf-8").splitlines():
+                            if line.strip():
+                                import json as _json
+
+                                try:
+                                    memories.append(_json.loads(line))
+                                except Exception:
+                                    continue
+                    topics = pick_topics(gaps, memories, limit=1)
+                    if not topics:
+                        continue
+                    explorer.explore(topics[0], raw_dir="runs/explore-raw")
+                except Exception as exc:
+                    print(f"[探索] 循环异常：{exc}", flush=True)
+
+        _threading.Thread(target=_explore_loop, daemon=True,
+                          name="eel-explore").start()
+        print(f"自主探索：开（每 {args.explore_interval}s 检查，"
+              f"空闲 {args.explore_idle}s 才动，每小时最多 "
+              f"{args.explore_per_hour} 次）")
 
     if getattr(args, "keep_awake", "off") == "on":
         from eel.keepawake import KeepAwake
