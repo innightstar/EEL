@@ -35,8 +35,11 @@ def record(memory: Any, action: str, detail: str,
         return False
     # 每条活动一个独立 key：同 key 会被 MemoryStore 的"同键覆盖"吃掉，
     # 次数就丢了（实测：两次主动发言只剩一条）。
+    # 毫秒级后缀仍会撞（同一毫秒内连写两次），所以再加随机段。
+    import uuid
+
     stamp = time.strftime("%H%M%S")
-    key = f"{PREFIX}{action}/{stamp}-{int(time.time() * 1000) % 1000:03d}"
+    key = f"{PREFIX}{action}/{stamp}-{uuid.uuid4().hex[:6]}"
     record_dict = {
         "kind": KIND,
         "key": key,

@@ -74,7 +74,9 @@ class Topic:
 class Budget:
     max_per_hour: int = 4
     window_s: int = 3600
+    max_tokens_per_hour: int = 200_000      # token 硬预算（成本侧）
     _hits: list[float] = field(default_factory=list)
+    _tokens: list[tuple[float, int]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self._hits = []
@@ -82,7 +84,21 @@ class Budget:
     def allow(self, now: float | None = None) -> bool:
         now = now or time.time()
         self._hits = [t for t in self._hits if now - t < self.window_s]
-        return len(self._hits) < self.max_per_hour
+        self._tokens = [(t, n) for t, n in self._tokens
+                        if now - t < self.window_s]
+        if len(self._hits) >= self.max_per_hour:
+            return False
+        return self.tokens_left(now) > 0
+
+    def tokens_left(self, now: float | None = None) -> int:
+        now = now or time.time()
+        self._tokens = [(t, n) for t, n in self._tokens
+                        if now - t < self.window_s]
+        used = sum(n for _, n in self._tokens)
+        return max(0, self.max_tokens_per_hour - used)
+
+    def charge(self, tokens: int, now: float | None = None) -> None:
+        self._tokens.append((now or time.time(), max(0, int(tokens))))
 
     def record(self, now: float | None = None) -> None:
         self._hits.append(now or time.time())
@@ -163,9 +179,11 @@ class Result:
     gaps_left: list[str] = field(default_factory=list)
     summary: str = ""
     error: str = ""
+    tokens_est: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {"topic": self.topic, "learned": self.learned,
+                "tokens_est": self.tokens_est,
                 "summary": self.summary, "gaps_left": self.gaps_left,
                 "error": self.error}
 
@@ -213,6 +231,9 @@ class Explorer:
             self.log(f"[探索] 失败：{exc}")
             return result
         elapsed = self.now() - started
+        tokens = int(len(topic.text) / 1.5 + len(raw or "") / 1.5)
+        result.tokens_est = tokens
+        self.budget.charge(tokens, self.now())
         if raw_dir is not None:
             # 把原始输出存下来：解析失败时这是唯一能查的东西
             target = Path(raw_dir)
@@ -254,7 +275,8 @@ class Explorer:
             except Exception:
                 pass
         self.log(f"[探索] 完成：{topic.text[:30]} → 学到 {result.learned} 条，"
-                 f"耗时 {elapsed:.0f}s")
+                 f"耗时 {elapsed:.0f}s，约 {tokens} token"
+                 f"（本小时剩 {self.budget.tokens_left(self.now())}）")
         return result
 
 

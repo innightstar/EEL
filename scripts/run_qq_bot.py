@@ -67,7 +67,8 @@ from eel.explore import (  # noqa: E402
     pick_topics,
     record_gap,
 )
-from eel.selfstory import StoryStore  # noqa: E402
+from eel.selfstory import StoryStore, update as story_update  # noqa: E402
+from eel.sleep import SleepConfig, sleep  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
 from eel.initiative import InitiativeConfig  # noqa: E402
@@ -482,6 +483,37 @@ def main() -> int:
             while True:
                 _time.sleep(args.explore_interval)
                 try:
+                    # 先看是不是"睡过一觉"：睡醒要巩固（重写自画像）
+                    if behaviour is not None:
+                        slept = sleep(behaviour, SleepConfig())
+                        if slept.slept:
+                            print(f"[睡眠] {slept.reason} → 恢复并巩固",
+                                  flush=True)
+                            try:
+                                memories = []
+                                for path in sorted(
+                                        (data_dir / "memory").glob("*.jsonl")):
+                                    import json as _json
+
+                                    for line in path.read_text(
+                                            encoding="utf-8").splitlines():
+                                        if line.strip():
+                                            memories.append(
+                                                _json.loads(line))
+                                from eel.selfstory import build_material
+                                from eel.lorebook import Lorebook as _Lore
+
+                                lore_obj = _Lore(
+                                    data_dir / "lore" / "global.jsonl")
+                                story = story_update(
+                                    story_store, memories,
+                                    [e.to_dict() for e in lore_obj.all()],
+                                    make_caller(), reason="睡醒巩固")
+                                print(f"[睡眠] 自画像更新到 v{story.version}",
+                                      flush=True)
+                            except Exception as exc:
+                                print(f"[睡眠] 巩固失败：{exc}", flush=True)
+
                     if not explorer.idle_enough():
                         continue
                     gaps = load_gaps("runs/gaps.jsonl", limit=10)
