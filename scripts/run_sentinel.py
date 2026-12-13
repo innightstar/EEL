@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from eel.keepawake import KeepAwake  # noqa: E402
+from eel.notify_desktop import toast  # noqa: E402
+from eel.qqwatch import QQWatch, QQWatchConfig  # noqa: E402
 from eel.sentinel import (  # noqa: E402
     RedisStore,
     Sentinel,
@@ -32,11 +34,13 @@ from eel.sentinel import (  # noqa: E402
 from run_daemon import (  # noqa: E402
     bot_process_age_s,
     bot_processes,
+    check_qq_online,
     health,
     kill_bot,
     load_env,
     notify_owner,
     read_napcat_token,
+    restart_napcat,
     start_bot,
 )
 
@@ -51,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sentinel-addrs", default="",
                         help="用 Redis Sentinel 发现主，如 127.0.0.1:26379,127.0.0.1:26380")
     parser.add_argument("--master-name", default="eel-master")
+    parser.add_argument("--qq-watch", choices=("off", "dry", "on"),
+                        default="on", help="盯 QQ 是否在线（掉线自动重启 + 报警）")
+    parser.add_argument("--qq-interval", type=int, default=300)
     parser.add_argument("--keep-awake", choices=("on", "off"), default="on",
                         help="阻止系统休眠（24/7 服务必需）")
     parser.add_argument("--startup-grace", type=int, default=90,
@@ -114,6 +121,26 @@ def main(argv: list[str] | None = None) -> int:
             return True
         return notify_owner(text, args.port, token)
 
+    # QQ 在线监测：bot 活着 ≠ 消息进得来（2026-12-13 掉了 36 小时没人知道）
+    qq = None
+    if args.qq_watch != "off":
+        def qq_probe() -> bool | None:
+            return check_qq_online(args.port, token)
+
+        def qq_restart() -> bool:
+            if args.qq_watch == "dry":
+                log("[dry-run] 本该重启 NapCat")
+                return True
+            return restart_napcat(token)
+
+        qq = QQWatch(
+            config=QQWatchConfig(interval_s=args.qq_interval),
+            store=store, probe=qq_probe, restart=qq_restart,
+            notify=lambda text: notify_owner(text, args.port, token),
+            fallback=lambda text: toast(text, "EEL: QQ 掉线",
+                                        log_path=ROOT / "runs" / "ALERT.log"),
+            log=log, state_path=ROOT / "runs" / f"qq-watch-{args.id}.json")
+
     config = SentinelConfig(interval_s=args.interval, quorum=args.quorum)
     node = Sentinel(id=args.id, config=config, store=store, probe=probe,
                     restart=restart, notify=notify, log=log)
@@ -125,6 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             action = node.tick()
             log(f"[哨兵 {args.id}] {action}")
+            if qq is not None:
+                qq_action = qq.tick()
+                if qq_action != "skip":
+                    log(f"[QQ {args.id}] {qq_action}")
         except KeyboardInterrupt:
             log("退出")
             return 0

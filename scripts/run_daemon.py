@@ -169,6 +169,52 @@ def start_bot(port: int) -> bool:
     return True
 
 
+def check_qq_online(port: int, token: str) -> bool | None:
+    """QQ 在线吗？True/False/None（查不到不算掉线）。"""
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:3000/get_status",
+            headers={"authorization": f"Bearer {token}"} if token else {})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode())
+        return bool((body.get("data") or {}).get("online"))
+    except Exception:
+        return None
+
+
+def napcat_webui_credential(token: str) -> str:
+    """NapCat WebUI 认证：sha256(token + '.napcat') → POST /api/auth/login。"""
+    import hashlib
+
+    digest = hashlib.sha256(f"{token}.napcat".encode()).hexdigest()
+    payload = json.dumps({"hash": digest}).encode()
+    req = urllib.request.Request(
+        "http://127.0.0.1:6099/api/auth/login", data=payload,
+        headers={"content-type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        body = json.loads(resp.read().decode())
+    return str(((body.get("data") or {}).get("Credential")) or "")
+
+
+def restart_napcat(token: str) -> bool:
+    """重启 NapCat（WebUI 的 /api/Process/Restart）。"""
+    try:
+        credential = napcat_webui_credential(token)
+        if not credential:
+            return False
+        req = urllib.request.Request(
+            "http://127.0.0.1:6099/api/Process/Restart",
+            data=b"{}", method="POST",
+            headers={"content-type": "application/json",
+                     "authorization": f"Bearer {credential}"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = json.loads(resp.read().decode())
+        return int(body.get("code", -1)) == 0
+    except Exception as exc:
+        _log(f"重启 NapCat 失败：{type(exc).__name__}: {exc}")
+        return False
+
+
 def read_napcat_token() -> str:
     """从 NapCat 配置里读 token，避免写死在脚本里。"""
     import glob
