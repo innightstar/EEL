@@ -93,6 +93,40 @@ class SelfStory:
         return "\n".join(lines)
 
 
+def reinforce(story: "SelfStory", learned: list[str],
+              resolved: list[str] | None = None) -> "SelfStory":
+    """把"新学到的东西"和"解掉的缺口"写回自画像。
+
+    这是探索的闭环：没有这一步，它学了一堆东西却说不清"我在学什么"。
+    """
+    resolved = resolved or []
+    # 解掉的缺口：文本包含就算解掉（缺口是自然语言，做不了精确匹配）
+    if resolved:
+        story.known_gaps = [
+            gap for gap in story.known_gaps
+            if not any(_overlaps(gap, done) for done in resolved)
+        ]
+    # 新学到的主题进 interests，去重、限 4 条、新的在前
+    merged = [item for item in learned if item] + list(story.interests)
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for item in merged:
+        key = item.strip()[:40]
+        if key and key not in seen:
+            seen.add(key)
+            ordered.append(key)
+    story.interests = ordered[:4]
+    return story
+
+
+def _overlaps(gap: str, done: str) -> bool:
+    gap = (gap or "").strip()
+    done = (done or "").strip()
+    if not gap or not done:
+        return False
+    return gap in done or done in gap
+
+
 @dataclass
 class StoryStore:
     path: Path
@@ -141,6 +175,13 @@ class StoryStore:
 def build_material(memories: list[dict[str, Any]],
                    lore: list[dict[str, Any]]) -> str:
     lines: list[str] = []
+    own = [m for m in memories
+           if str(m.get("key") or "").startswith("self/")]
+    if own:
+        lines.append("我自己的动作：")
+        for item in own[:8]:
+            lines.append(f"  · {str(item.get('value'))[:80]}")
+        lines.append("")
     for item in memories[:20]:
         lines.append(f"- [{item.get('kind')}] {item.get('key')}："
                      f"{str(item.get('value'))[:80]}")

@@ -41,6 +41,7 @@ class Ticker:
     memory_for: Callable[[str], list[str]] | None = None
     groups: list[str] = field(default_factory=list)
     behaviour: Any = None       # 行为层：好奇心/精力决定要不要开口
+    on_spoke: Any = None        # 真说出口后的回调（记自我活动）
     rng: random.Random = field(default_factory=lambda: random.Random())
     log: Callable[[str], None] = print
     dry_run: bool = False
@@ -96,6 +97,11 @@ class Ticker:
                 self.log(f"[主动] 发送失败：{exc}")
                 return Decision(False, f"发送失败：{exc}")
 
+        if self.on_spoke is not None:
+            try:
+                self.on_spoke(text)
+            except Exception:
+                pass
         if self.behaviour is not None:
             self.behaviour.on_spoke()
             self.log(f"[主动] 说完之后精力 "

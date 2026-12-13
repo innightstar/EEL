@@ -586,6 +586,12 @@ class AcpBackedChat:
         if not verdict.allow:
             print(f"[策略] 拒绝 {verdict.category}：{verdict.matched!r}",
                   flush=True)
+            if self.memory is not None:
+                from .selflog import record as log_self
+
+                log_self(self.memory, "refused",
+                         f"拒绝了 {verdict.category} 类请求："
+                         f"{verdict.matched[:40]}")
             reply = verdict.refusal_text()
             record = {"ask": raw_text, "reply": reply,
                       "policy": verdict.to_dict(),
@@ -720,6 +726,17 @@ class AcpBackedChat:
             # 违反 L0 不静默通过：记下来，并换成安全话术
             print(f"[审计] 违反设定 {violations}，回复已替换", flush=True)
             reply = "（这条回复违反了设定，已拦下。换个问法或稍后再试。）"
+
+        try:
+            from .explore import record_gap
+            from .selflog import record as log_self
+
+            if record_gap(reply, raw_text):
+                if self.memory is not None:
+                    log_self(self.memory, "asked",
+                             f"这个问题我没答上来：{raw_text[:60]}")
+        except Exception:
+            pass
 
         record["reply"] = reply[:400]
         if self.memory is not None and self.memory_call is not None:

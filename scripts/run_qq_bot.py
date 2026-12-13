@@ -443,6 +443,8 @@ def main() -> int:
             memory_for=(lambda peer: [m.value for m in memory.active(peer)]
                         if memory else []),
             groups=groups, behaviour=behaviour,
+            on_spoke=(lambda text: __import__("eel.selflog", fromlist=["record"]).record(
+                memory, "initiated", text) if memory is not None else None),
             dry_run=args.initiative == "dry")
         print(f"主动开口：{args.initiative}（p={args.initiative_prob}，"
               f"空闲 {args.initiative_idle}s，冷却 {args.initiative_cooldown}s，"
@@ -494,7 +496,23 @@ def main() -> int:
                     topics = pick_topics(gaps, memories, limit=1)
                     if not topics:
                         continue
-                    explorer.explore(topics[0], raw_dir="runs/explore-raw")
+                    result = explorer.explore(topics[0],
+                                              raw_dir="runs/explore-raw")
+                    if result.learned or result.gaps_left:
+                        from eel.selflog import record as log_self
+                        from eel.selfstory import reinforce
+
+                        if memory is not None:
+                            log_self(memory, "explored",
+                                     f"{topics[0].text[:40]} → 学到 "
+                                     f"{result.learned} 条")
+                        story = story_store.load()
+                        learned = [f["key"] for f in result.findings]
+                        reinforce(story,
+                                  learned=learned,
+                                  resolved=[topics[0].text]
+                                  if result.learned else [])
+                        story_store.save(story, reason="探索后回流")
                 except Exception as exc:
                     print(f"[探索] 循环异常：{exc}", flush=True)
 
