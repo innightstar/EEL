@@ -240,10 +240,37 @@ class AmendGate:
         _git(self.repo, "tag", "-f", result.tag)
         result.commit = _git(self.repo, "rev-parse", "--short", "HEAD").strip()
         result.applied = True
+        # 修正案也要进 history.jsonl：否则"设定改过几次、为什么改"只在 git 里，
+        # persona 自己的历史链会断层（实测发现 v3 没留痕）。
+        self._append_history(old_text, new_text, reason, result)
         self._save_state(last_applied_at=time.time(),
                          last_digest=result.to_digest, last_tag=result.tag)
         self._log(result, reason)
         return result
+
+    def _append_history(self, old_text: str, new_text: str, reason: str,
+                        result: "AmendResult") -> None:
+        path = self.repo / "specs" / "eel-persona.history.jsonl"
+        try:
+            old_v = int(json.loads(old_text).get("version") or 0)
+        except json.JSONDecodeError:
+            old_v = 0
+        try:
+            new_v = int(json.loads(new_text).get("version") or 0)
+        except json.JSONDecodeError:
+            new_v = 0
+        entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                 "from_version": old_v, "to_version": new_v,
+                 "from_digest": result.from_digest,
+                 "to_digest": result.to_digest,
+                 "reason": f"[amend] {reason}"[:200],
+                 "commit": result.commit, "tag": result.tag}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     # ---- 回退 ----
     def revert(self, digest: str = "", reason: str = "回退修正") -> str:
