@@ -186,8 +186,13 @@ class MemoryStore:
         return [m for m in self.all(scope) if not m.superseded_by]
 
     def add(self, record: dict[str, Any], scope: str,
-            source: str = "") -> tuple[Memory | None, list[str]]:
-        """写入一条记忆。返回 (记忆, 错误)。同 key 的旧记录会被标成被覆盖。"""
+            source: str = "", force: bool = False
+            ) -> tuple[Memory | None, list[str]]:
+        """写入一条记忆。返回 (记忆, 错误)。同 key 的旧记录会被标成被覆盖。
+
+        `force=True` 跳过"内容相似就不写"的去重——整理/迁移 key 时必须跳过，
+        否则新记录被旧值挡住，等于白改（实测踩过：key 迁移全部静默失败）。
+        """
         errors = validate(record)
         if errors:
             return None, errors
@@ -198,6 +203,8 @@ class MemoryStore:
         # 值级去重：抽取器每次给的 key 可能不同（"夜航技术栈：Rust" vs
         # "夜航使用 Rust 语言"），只按 key 去重会存出一堆同义记录。
         for existing in self.active(scope):
+            if force:
+                break
             if existing.kind == memory.kind and _similar(existing.value,
                                                         memory.value):
                 return existing, []
