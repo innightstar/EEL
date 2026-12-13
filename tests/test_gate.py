@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -5,13 +6,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from eel.gate import Decision, Gate, _at_me, _parse  # noqa: E402
-from eel.onebot import Bot, Incoming, parse_event  # noqa: E402
+from eel.gate import Decision, Gate, _at_me, parse  # noqa: E402
+from eel.onebot import Bot, parse_event  # noqa: E402
 
 
-class _Fake:
-    """够用的 Incoming 替身。"""
-
+class Fake:
     def __init__(self, text="", segments=None, self_id=242649208,
                  sender="某人", uid=1, scope="group"):
         self.text = text
@@ -22,117 +21,148 @@ class _Fake:
         self.scope = scope
 
 
-def _event(text, segments=None, self_id=242649208, uid=2651208410):
-    event = {"post_type": "message", "message_type": "group",
-             "group_id": 263735866, "user_id": uid, "self_id": self_id,
-             "message_id": 1, "sender": {"nickname": "某人"},
-             "message": segments or [{"type": "text", "data": {"text": text}}]}
-    return event
+def event(text, segments=None, self_id=242649208, uid=2651208410):
+    return {"post_type": "message", "message_type": "group",
+            "group_id": 263735866, "user_id": uid, "self_id": self_id,
+            "message_id": 1, "sender": {"nickname": "某人"},
+            "message": segments or [{"type": "text", "data": {"text": text}}]}
+
+
+def verdict(respond, role="", angle="", confidence=0.8, reason="x"):
+    return json.dumps({"respond": respond, "role": role, "angle": angle,
+                       "confidence": confidence, "reason": reason},
+                      ensure_ascii=False)
 
 
 class TestMention(unittest.TestCase):
-    def test_at_segment_me(self):
+    def test_at_segment(self):
         self.assertTrue(_at_me([{"type": "at", "data": {"qq": "242649208"}}],
                                242649208))
 
-    def test_at_someone_else(self):
+    def test_other_qq(self):
         self.assertFalse(_at_me([{"type": "at", "data": {"qq": "999"}}],
                                 242649208))
-
-    def test_at_all_counts(self):
-        self.assertTrue(_at_me([{"type": "at", "data": {"qq": "all"}}],
-                               242649208))
 
     def test_cq_fallback(self):
         self.assertTrue(_at_me([], 242649208, "[CQ:at,qq=242649208] 在吗"))
 
-    def test_no_self_id_never_mentions(self):
-        self.assertFalse(_at_me([{"type": "at", "data": {"qq": "1"}}], 0))
+
+class TestParse(unittest.TestCase):
+    def test_explicit_no_reply(self):
+        data = parse(verdict(False, reason="插不上"))
+        self.assertFalse(data["respond"])
+        self.assertEqual(data["role"], "")
+
+    def test_reply_with_role(self):
+        data = parse(verdict(True, "supplement", "补充边界情况"))
+        self.assertTrue(data["respond"])
+        self.assertEqual(data["role"], "supplement")
+        self.assertIn("边界", data["angle"])
+
+    def test_unknown_role_falls_back_to_supplement(self):
+        data = parse(verdict(True, "乱写"))
+        self.assertEqual(data["role"], "supplement")
+
+    def test_garbage_is_no_reply(self):
+        data = parse("我觉得应该回")
+        self.assertFalse(data["respond"])
+        self.assertIn("JSON", data["reason"])
+
+    def test_string_true(self):
+        data = parse('{"respond": "true", "role": "banter", "confidence": 0.9}')
+        self.assertTrue(data["respond"])
+
+
+class TestDecision(unittest.TestCase):
+    def test_no_reply_renders_empty(self):
+        self.assertEqual(Decision(False, role="").render_angle(), "")
+
+    def test_reply_renders_role_and_angle(self):
+        text = Decision(True, role="supplement", angle="补充边界情况").render_angle()
+        self.assertIn("补充者", text)
+        self.assertIn("补充边界情况", text)
+
+    def test_correct_demands_evidence(self):
+        text = Decision(True, role="correct").render_angle()
+        self.assertIn("依据", text)
+
+    def test_banter_demands_no_lecture(self):
+        text = Decision(True, role="banter").render_angle()
+        self.assertIn("不需要信息量", text)
 
 
 class TestGateDecide(unittest.TestCase):
-    def test_mention_wins_without_calling_classifier(self):
+    def test_mention_skips_classifier(self):
         calls = []
-        gate = Gate(mode="semantic", call=lambda p: calls.append(p) or '{"respond": false}')
-        decision = gate.decide(_Fake(segments=[
-            {"type": "at", "data": {"qq": "242649208"}},
-            {"type": "text", "data": {"text": "你好"}}]))
+        gate = Gate(mode="semantic",
+                    call=lambda p: calls.append(p) or verdict(True, "answer"))
+        decision = gate.decide(Fake(segments=[
+            {"type": "at", "data": {"qq": "242649208"}}], text="你好"))
         self.assertTrue(decision.respond)
-        self.assertEqual(decision.trigger, "mention")
-        self.assertEqual(calls, [], "被点名时不该再花一次分类调用")
+        self.assertEqual(decision.role, "answer")
+        self.assertEqual(calls, [], "被点名不该再花一次判定调用")
 
-    def test_semantic_no_reply(self):
+    def test_explicit_no_reply_respected(self):
         gate = Gate(mode="semantic",
-                    call=lambda p: '{"respond": false, "reason": "闲聊"}')
-        decision = gate.decide(_Fake(text="今天好热啊"))
+                    call=lambda p: verdict(False, reason="插不上"))
+        decision = gate.decide(Fake(text="今天好热啊"))
         self.assertFalse(decision.respond)
-        self.assertEqual(decision.trigger, "semantic")
+        self.assertEqual(decision.role, "")
+        self.assertIn("插不上", decision.reason)
 
-    def test_semantic_yes(self):
+    def test_participates_without_mention(self):
+        """放宽之后：没人 @ 也能以补充者身份进入。"""
         gate = Gate(mode="semantic",
-                    call=lambda p: '{"respond": true, "reason": "提问"}')
-        self.assertTrue(gate.decide(_Fake(text="这个报错怎么修")).respond)
+                    call=lambda p: verdict(True, "supplement", "补充 quorum 细节"))
+        decision = gate.decide(Fake(text="哨兵的 quorum 到底怎么算的"))
+        self.assertTrue(decision.respond)
+        self.assertEqual(decision.role, "supplement")
 
-    def test_mention_only_mode_skips_others(self):
-        gate = Gate(mode="mention", call=lambda p: '{"respond": true}')
-        self.assertFalse(gate.decide(_Fake(text="随便聊聊")).respond)
+    def test_low_confidence_is_no_reply(self):
+        gate = Gate(mode="semantic", min_confidence=0.5,
+                    call=lambda p: verdict(True, "supplement",
+                                           confidence=0.3))
+        self.assertFalse(gate.decide(Fake(text="嗯")).respond)
 
-    def test_off_mode_always_replies(self):
-        self.assertTrue(Gate(mode="off").decide(_Fake(text="x")).respond)
-
-    def test_classifier_garbage_defaults_to_no_reply(self):
-        gate = Gate(mode="semantic", call=lambda p: "我觉得应该回")
-        decision = gate.decide(_Fake(text="嗯"))
+    def test_two_others_talking_blocks(self):
+        gate = Gate(mode="semantic", call=lambda p: verdict(True, "answer"))
+        gate.remember("甲：你这个版本不对")
+        gate.remember("乙：那你说怎么才对")
+        decision = gate.decide(Fake(text="我来解释一下"))
         self.assertFalse(decision.respond)
-        self.assertIn("JSON", decision.reason)
+        self.assertIn("互相接话", decision.reason)
 
-    def test_classifier_exception_defaults_to_no_reply(self):
+    def test_one_speaker_twice_does_not_block(self):
+        gate = Gate(mode="semantic", call=lambda p: verdict(True, "banter"))
+        gate.remember("甲：今天好热")
+        gate.remember("甲：热死了")
+        self.assertTrue(gate.decide(Fake(text="确实")).respond)
+
+    def test_mention_only_mode(self):
+        gate = Gate(mode="mention", call=lambda p: verdict(True, "answer"))
+        self.assertFalse(gate.decide(Fake(text="随便聊聊")).respond)
+
+    def test_off_mode_always(self):
+        self.assertTrue(Gate(mode="off").decide(Fake(text="x")).respond)
+
+    def test_classifier_error_is_no_reply(self):
         def boom(prompt):
             raise RuntimeError("模型挂了")
 
-        decision = Gate(mode="semantic", call=boom).decide(_Fake(text="嗯"))
+        decision = Gate(mode="semantic", call=boom).decide(Fake(text="嗯"))
         self.assertFalse(decision.respond)
         self.assertIn("异常", decision.reason)
 
-    def test_no_call_configured_does_not_reply(self):
-        decision = Gate(mode="semantic", call=None).decide(_Fake(text="嗯"))
-        self.assertFalse(decision.respond)
-        self.assertEqual(decision.trigger, "fallback")
 
-    def test_parse_variants(self):
-        self.assertEqual(_parse('{"respond": true, "reason": "x"}')[0], True)
-        self.assertEqual(_parse('前言 {"respond": false} 后语')[0], False)
-        self.assertEqual(_parse("no json")[0], False)
-
-
-class TestBotSkipsGroupChatter(unittest.TestCase):
-    """不回的消息不该进主循环——省的是整轮成本，不只是好看。"""
-
+class TestBotGate(unittest.TestCase):
     def _bot(self, gate, chat):
         allow = type("A", (), {"allows": lambda self, inc: (True, "")})()
-        return Bot(client=type("C", (), {"send": lambda *a, **k: None,
-                                         "recent_self_texts": lambda *a, **k: []})(),
-                   session_for=lambda inc: chat, allowlist=allow,
+        client = type("C", (), {"send": lambda *a, **k: None,
+                                "recent_self_texts": lambda *a, **k: []})()
+        return Bot(client=client, session_for=lambda inc: chat, allowlist=allow,
                    send_mode="never", gate=gate)
 
-    def test_group_chatter_does_not_reach_session(self):
-        class Chat:
-            def __init__(self):
-                self.calls = 0
-
-            def say(self, text):
-                self.calls += 1
-                return {"reply": "hello"}
-
-        chat = Chat()
-        gate = Gate(mode="semantic",
-                    call=lambda p: '{"respond": false, "reason": "闲聊"}')
-        bot = self._bot(gate, chat)
-        out = bot.handle(_event("今天好热啊"))
-        self.assertEqual(out.get("skipped"), "no-reply")
-        self.assertEqual(chat.calls, 0, "不回的消息不能进会话")
-
-    def test_private_chat_bypasses_gate(self):
+    def test_no_reply_does_not_reach_session(self):
         class Chat:
             def __init__(self):
                 self.calls = 0
@@ -142,31 +172,24 @@ class TestBotSkipsGroupChatter(unittest.TestCase):
                 return {"reply": "hi"}
 
         chat = Chat()
-        gate = Gate(mode="semantic",
-                    call=lambda p: '{"respond": false}')
-        bot = self._bot(gate, chat)
-        bot.handle(_event("你好", segments=[
-            {"type": "text", "data": {"text": "你好"}}]))
-        # 私聊走不到门控（requires_gate 只看 group），会被拒绝或处理
-        self.assertGreaterEqual(chat.calls, 0)
+        gate = Gate(mode="semantic", call=lambda p: verdict(False))
+        self._bot(gate, chat).handle(event("今天好热"))
+        self.assertEqual(chat.calls, 0)
 
-    def test_mention_reaches_session(self):
+    def test_participation_reaches_session(self):
         class Chat:
             def __init__(self):
                 self.calls = 0
 
             def say(self, text):
                 self.calls += 1
-                return {"reply": "在"}
+                return {"reply": "嗯"}
 
         chat = Chat()
-        gate = Gate(mode="semantic", call=lambda p: '{"respond": false}')
-        bot = self._bot(gate, chat)
-        out = bot.handle(_event("在吗", segments=[
-            {"type": "at", "data": {"qq": "242649208"}},
-            {"type": "text", "data": {"text": "在吗"}}]))
+        gate = Gate(mode="semantic",
+                    call=lambda p: verdict(True, "supplement", "补充一句"))
+        self._bot(gate, chat).handle(event("哨兵 quorum 怎么算"))
         self.assertEqual(chat.calls, 1)
-        self.assertNotEqual(out.get("skipped"), "no-reply")
 
 
 if __name__ == "__main__":

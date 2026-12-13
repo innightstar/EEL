@@ -1,31 +1,22 @@
-"""群聊门控：先判断"要不要回应"，再决定"要不要思考"。
+"""群聊参与判定：先判"回不回"，回了才选"以什么身份、什么角度"。
 
-## 为什么值得单独做一层
+## 两个阶段，不能合并
 
-群聊里大部分消息不是对 bot 说的。直接进主循环要付：L0 设定 + 记忆注入 +
-工具集 + 对抗裁判（+1 次调用）+ 可能的重写。这些成本在"这条根本不用回"的
-消息上全是浪费。
+第一问：**这条要不要接？** —— 答案只有"接"或"不接"。
+第二问（仅当接）：**以什么身份接？** —— 回答者 / 补充者 / 纠正者 / 追问者 / 陪聊。
 
-## 两级触发
+把"不接"写成"旁观"是错的：旁观是一种参与姿态（看着、不发言），
+和"这条我不该开口"不是一回事。混在一起会让日志和统计失真，
+也让"今天它插了多少次话"无法回答。
 
-| 级别 | 触发 | 代价 | 准确度 |
-|---|---|---|---|
-| **点名** | `@bot`（含 CQ 码） | 0 次调用 | 精确，不会漏 |
-| **语义** | 一次便宜的分类调用 | 1 次小调用 | 会错，所以要有兜底 |
+## 放宽的方向
 
-点名优先：被 @ 就一定回，不再问分类器。
-私聊不走门控（私聊默认就是要找它）。
+放宽的是**第一问的阈值**：非 @ 消息也可以接，只要它能提供信息或情绪价值。
+收紧的仍然是这三条：
 
-## 分类器说什么
-
-只回答一个问题：**这条消息需要这个 bot 回应吗？**
-
-```
-{"respond": true/false, "reason": "一句话"}
-```
-
-宁可少回，也不要抢话：群聊里"抢话"比"没接话"更烦人。
-所以默认是 **不回**：解析失败、调用失败、超时，一律不回（但记日志）。
+1. 别人两人正在互相接话 → 不接
+2. 情绪内容（吐槽/坏消息/骂人）→ 只陪聊，不给建议
+3. 没有依据 → 不许选"纠正"
 """
 
 from __future__ import annotations
@@ -34,30 +25,46 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable
 
-PROMPT = """你在判断：群里这条消息，需不需要一个叫「{name}」的助手回应。
+ROLES = ("answer", "supplement", "correct", "ask", "banter")
+
+ROLE_LABEL = {
+    "answer": "回答者",
+    "supplement": "补充者",
+    "correct": "纠正者",
+    "ask": "追问者",
+    "banter": "陪聊",
+}
+
+PROMPT = """群里有人发了消息。分两步判断。
+
+**第一步：这条要不要接？**
+接（respond=true）的情况：有人提问、有讨论你能补充、有人说错了你有依据、
+你想追问关键细节、或者纯粹适合接一句闲聊。
+不接（respond=false）的情况：别人两人正在互相接话、话题完全插不上、
+没有依据的纠正、你只会重复别人说过的话。
+
+**第二步：如果接，以什么身份？**（不接就留空）
+- answer     回答者：有人明确提问，你直接回答
+- supplement 补充者：他们在讨论你了解的事，补充一个点
+- correct    纠正者：有人说错了且你有依据（没依据就别选）
+- ask        追问者：追问一个关键细节，以便更准确
+- banter     陪聊：纯闲聊，接一句，不需要信息量
+
+再给一个**参与角度**：一句话说明从哪个角度介入。
 
 最近的对话（可能为空）：
 {context}
 
-新消息（发送者 {sender}）：
+新消息（{sender}）：
 {message}
 
-只回答一个问题：这条消息是在对助手说话、或者明确需要助手来回答/帮忙吗？
-
-需要回应的情况：
-- 直接提问（技术问题、求助、询问信息）
-- 明确招呼助手（"在吗"、"帮我看看这个"）
-- 提到只有助手能做的事（工具、查资料、写代码）
-- 话题明确指向助手（承接助手上一轮的发言）
-
-不需要回应的情况：
-- 用户之间闲聊、寒暄、打招呼
-- 情绪表达、吐槽、感叹
-- 已经在和别的成员对话
-- 只是重复或附和别人的话
-
-只输出 JSON：
-{{"respond": true 或 false, "reason": "一句话说明"}}"""
+输出严格 JSON：
+{{"respond": true 或 false,
+  "role": "接的时候填上面五个之一，不接留空",
+  "angle": "接的时候一句话说明角度，不接留空",
+  "confidence": 0到1,
+  "reason": "为什么接/不接"}}
+"""
 
 
 @dataclass
@@ -65,56 +72,78 @@ class Decision:
     respond: bool
     trigger: str = ""        # mention | semantic | private | forced | fallback
     reason: str = ""
-    skipped_cost: bool = False
+    role: str = ""           # 只有 respond=True 时才有意义
+    angle: str = ""
+    confidence: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {"respond": self.respond, "trigger": self.trigger,
-                "reason": self.reason, "skipped_cost": self.skipped_cost}
+                "reason": self.reason, "role": self.role,
+                "angle": self.angle, "confidence": round(self.confidence, 2)}
+
+    def render_angle(self) -> str:
+        """回的时候才注入：用身份和角度取代"你该不该回"。"""
+        if not self.respond:
+            return ""
+        label = ROLE_LABEL.get(self.role, "补充者")
+        parts = [f"[参与] 身份：{label}"]
+        if self.angle:
+            parts.append(f"角度：{self.angle}")
+        if self.role == "correct":
+            parts.append("纠正必须给依据；没有依据就改成补充。")
+        if self.role == "banter":
+            parts.append("这轮不需要信息量，别硬讲道理。")
+        return "；".join(parts)
+
+
+def parse(raw: str) -> dict[str, Any]:
+    text = raw or ""
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        return {"respond": False, "role": "", "angle": "", "confidence": 0.0,
+                "reason": "判定输出不是 JSON"}
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return {"respond": False, "role": "", "angle": "", "confidence": 0.0,
+                "reason": "判定输出不是合法 JSON"}
+
+    respond = data.get("respond")
+    if isinstance(respond, str):
+        respond = respond.strip().lower() in ("true", "yes", "1")
+    role = str(data.get("role") or "").strip().lower()
+    if role not in ROLES:
+        role = "" if not respond else "supplement"
+    try:
+        confidence = float(data.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return {"respond": bool(respond), "role": role,
+            "angle": str(data.get("angle") or "")[:120],
+            "confidence": max(0.0, min(1.0, confidence)),
+            "reason": str(data.get("reason") or "")[:160]}
 
 
 def _at_me(segments: list[dict[str, Any]] | None, self_id: Any,
            text: str = "") -> bool:
-    """被点名了吗？消息段里的 at，或退化到 CQ 码文本。"""
     target = str(self_id or "")
     for segment in segments or []:
         if segment.get("type") != "at":
             continue
-        data = segment.get("data") or {}
-        qq = str(data.get("qq") or "")
-        if qq and (qq == target or qq == "all" and target):
+        qq = str((segment.get("data") or {}).get("qq") or "")
+        if qq and (qq == target or qq == "all"):
             return True
-    if target:
-        if f"[CQ:at,qq={target}]" in (text or ""):
-            return True
-    return False
-
-
-def _parse(raw: str) -> tuple[bool, str]:
-    text = raw or ""
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        return False, "分类器输出不是 JSON"
-    try:
-        data = json.loads(text[start:end + 1])
-    except json.JSONDecodeError:
-        return False, "分类器输出不是合法 JSON"
-    return bool(data.get("respond")), str(data.get("reason") or "")[:120]
+    return bool(target) and f"[CQ:at,qq={target}]" in (text or "")
 
 
 @dataclass
 class Gate:
-    """群聊门控。`mode` 决定严格程度。
-
-    - `off`      ：都回（调试用）
-    - `mention`  ：只回被点名的
-    - `semantic` ：点名直接回，其余问分类器
-    """
-
     mode: str = "semantic"
     call: Callable[[str], str] | None = None
     bot_name: str = "助手"
-    context_lines: int = 3
-    history: list[str] | None = None
+    context_lines: int = 4
+    min_confidence: float = 0.45
+    history: list[str] = None
 
     def __post_init__(self) -> None:
         if self.history is None:
@@ -122,33 +151,59 @@ class Gate:
 
     def remember(self, line: str) -> None:
         self.history.append(line)
-        if len(self.history) > 20:
-            del self.history[:-20]
+        if len(self.history) > 24:
+            del self.history[:-24]
+
+    def _two_others_talking(self) -> bool:
+        """最近两条是**两个不同的人**在互相接话吗？是就别插。
+
+        注意是"不同的人"：同一个人连发两条不算对话（可能只是补充），
+        而甲→乙→甲这种来回才是"两个人正在聊"。
+        """
+        recent = self.history[-2:]
+        if len(recent) < 2:
+            return False
+        speakers = [line.split("：", 1)[0] for line in recent]
+        if not all(speakers):
+            return False
+        if any(name == self.bot_name for name in speakers):
+            return False        # 其中一条是自己说的，就不算"别人在聊"
+        return speakers[0] != speakers[1]
 
     def decide(self, incoming: Any) -> Decision:
+        text = getattr(incoming, "text", "") or ""
         if self.mode == "off":
-            return Decision(True, "forced", "门控关闭")
+            return Decision(True, "forced", "门控关闭", role="answer")
 
         if _at_me(getattr(incoming, "segments", None),
-                  getattr(incoming, "self_id", 0),
-                  getattr(incoming, "text", "")):
-            return Decision(True, "mention", "被点名")
+                  getattr(incoming, "self_id", 0), text):
+            return Decision(True, "mention", "被点名", role="answer",
+                            angle="直接回应点名", confidence=1.0)
 
         if self.mode == "mention":
-            return Decision(False, "semantic", "未点名")
+            return Decision(False, "semantic", "未点名（mention 模式）")
 
         if self.call is None:
-            # 没配分类器却想语义判断：退回"不回"，别偷偷全回
             return Decision(False, "fallback", "未配置分类器")
 
+        if self._two_others_talking():
+            return Decision(False, "semantic", "别人正在互相接话")
+
         context = "\n".join(self.history[-self.context_lines:]) or "（无）"
-        prompt = PROMPT.format(name=self.bot_name, context=context,
-                              sender=getattr(incoming, "sender_name", "") or
-                              str(getattr(incoming, "user_id", "")),
-                              message=(getattr(incoming, "text", "") or "")[:500])
+        prompt = PROMPT.format(
+            context=context,
+            sender=getattr(incoming, "sender_name", "") or
+            str(getattr(incoming, "user_id", "")),
+            message=text[:500])
         try:
             raw = self.call(prompt)
         except Exception as exc:
-            return Decision(False, "fallback", f"分类器异常：{exc}")
-        respond, reason = _parse(raw)
-        return Decision(respond, "semantic", reason)
+            return Decision(False, "fallback", f"判定异常：{exc}")
+
+        parsed = parse(raw)
+        respond = bool(parsed["respond"]) and \
+            parsed["confidence"] >= self.min_confidence
+        return Decision(respond, "semantic", parsed["reason"],
+                        role=parsed["role"] if respond else "",
+                        angle=parsed["angle"] if respond else "",
+                        confidence=parsed["confidence"])

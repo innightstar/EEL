@@ -232,8 +232,14 @@ class Bot:
             # 一份只有闲聊、没有对话的残缺历史（实测缺陷）。
             self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
             decision = self.gate.decide(incoming)
-            print(f"[门控] {'回' if decision.respond else '不回'}"
-                  f" trigger={decision.trigger} {decision.reason}", flush=True)
+            if decision.respond:
+                print(f"[门控] 参与 role={decision.role}"
+                      f" angle={decision.angle!r}"
+                      f" conf={decision.confidence:.2f}"
+                      f" trigger={decision.trigger}", flush=True)
+            else:
+                print(f"[门控] 不回 trigger={decision.trigger}"
+                      f" {decision.reason}", flush=True)
             if not decision.respond:
                 self.skipped_texts.append(incoming.text)
                 return {"ok": True, "reply": "", "skipped": "no-reply",
