@@ -28,6 +28,7 @@ HTTP 调接口发消息。所以「接入 QQ」= 「实现一个 OneBot 客户�
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 import time
 import urllib.error
@@ -342,9 +343,27 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
 
     一次请求一条事件，同步处理。演示够用；量大时应改异步或投队列。
     """
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
+        def _respond(self, code: int, content_type: str,
+                     payload: bytes) -> None:
+            """写响应；客户端先断开不算错误。
+
+            实测：健康检查用短超时轮询，客户端断开时 `wfile.write` 抛
+            `ConnectionAbortedError: [WinError 10053]`，而 socketserver 会把
+            整条 traceback 打到 stderr——日志里全是噪音，真正的错误被淹没。
+            """
+            try:
+                self.send_response(code)
+                self.send_header("content-type", content_type)
+                self.send_header("content-length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionAbortedError,
+                    ConnectionResetError):
+                pass
+
         def do_GET(self) -> None:            # noqa: N802
             """健康检查：GET /health → 活着、跑了多久、处理了几条、最近错误。
 
@@ -366,11 +385,7 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
                 "gated": len(getattr(bot, "skipped_texts", []) or []),
                 "errors": list(getattr(bot, "errors", []) or [])[-3:],
             }, ensure_ascii=False).encode()
-            self.send_response(200)
-            self.send_header("content-type", "application/json")
-            self.send_header("content-length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._respond(200, "application/json", payload)
 
         def _read_body(self) -> bytes:
             """读请求体。**必须支持 chunked**：NapCat 就用它，没有 content-length。
@@ -433,7 +448,24 @@ def serve_http(bot: Bot, host: str = "127.0.0.1", port: int = 8080,
             return                            # 静默：日志走我们自己的
 
     started_at = time.time()
-    httpd = HTTPServer((host, port), Handler)
+    class _Server(ThreadingHTTPServer):
+        """每个请求一个线程。
+
+        原来是 HTTPServer + handle_request 单线程循环：一个客户端连上不发数据
+        （或发完不读响应），整个服务就被堵住，别的连接全部超时——实测
+        NapCat 上报和健康检查互相饿死。
+        """
+        daemon_threads = True
+
+        def handle_error(self, request, client_address) -> None:
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (BrokenPipeError, ConnectionAbortedError,
+                                ConnectionResetError)):
+                return            # 客户端断开：正常现象，不记
+            print(f"[错误] 请求处理异常：{type(exc).__name__}: {exc}",
+                  flush=True)
+
+    httpd = _Server((host, port), Handler)
     print(f"OneBot 上报地址：http://{host}:{port}/  （填到桥的 HTTP 上报里）")
     try:
         while not stop():
