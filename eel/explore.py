@@ -193,6 +193,7 @@ class Explorer:
     ask: Callable[[str], str]                 # 一次研究调用（ACP 会话）
     memory: Any = None                        # MemoryStore，可空
     lore: Any = None                          # Lorebook，可空
+    review_conn: Any = None                   # SQLite 连接（复习队列），可空
     scope: str = "self"
     budget: Budget = field(default_factory=Budget)
     timeout_s: float = 180.0
@@ -255,6 +256,14 @@ class Explorer:
                                                  source="explore")
                 if memory is not None and not errors:
                     result.learned += 1
+                    if self.review_conn is not None:
+                        try:
+                            from .review import enqueue
+
+                            enqueue(self.review_conn, memory.id,
+                                    now=self.now())
+                        except Exception:
+                            pass
             if self.lore is not None:
                 try:
                     self.lore.upsert("thing", finding["key"],

@@ -69,6 +69,7 @@ from eel.explore import (  # noqa: E402
 )
 from eel.selfstory import StoryStore, update as story_update  # noqa: E402
 from eel.sleep import SleepConfig, sleep  # noqa: E402
+from eel import review as review_mod  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
 from eel.initiative import InitiativeConfig  # noqa: E402
@@ -178,6 +179,8 @@ def main() -> int:
                     help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
     ap.add_argument("--gate-name", default="鲸鱼娘",
                     help="门控里用的 bot 名字")
+    ap.add_argument("--review", choices=("on", "off"), default="on",
+                    help="间隔重复：学过的条目按 1/3/7/21/60 天回访")
     ap.add_argument("--explore", choices=("on", "off"), default="on",
                     help="自主探索：空闲时自己查缺口并写入记忆/设定")
     ap.add_argument("--explore-interval", type=int, default=900)
@@ -467,11 +470,27 @@ def main() -> int:
             result = server.prompt(sid, prompt, timeout=args.explore_timeout)
             return result.text or ""
 
+        review_db = None
+        if args.review == "on":
+            from eel import db as _db
+
+            review_db = _db.connect(data_dir / "memory.db")
+            review_mod.ensure_schema(review_db)
+
+        def review_db_touch(conn, memory_id: str) -> None:
+            from eel.db import touch
+
+            try:
+                touch(conn, memory_id)
+            except Exception:
+                pass
+
         explorer = Explorer(
             ask=_explore_ask, memory=memory, lore=lore, scope="self",
             budget=Budget(max_per_hour=args.explore_per_hour),
             min_idle_s=args.explore_idle,
             idle_since=lambda: getattr(bot, "last_activity", 0.0),
+            review_conn=(review_db if args.review == "on" else None),
             can_learn=(lambda: behaviour.can_study()
                        if behaviour is not None else True),
             on_learned=(lambda result: behaviour.on_study()
@@ -513,6 +532,19 @@ def main() -> int:
                                       flush=True)
                             except Exception as exc:
                                 print(f"[睡眠] 巩固失败：{exc}", flush=True)
+
+                    if args.review == "on" and review_db is not None:
+                        try:
+                            items = review_mod.due(review_db, limit=3)
+                            for item in items:
+                                review_mod.review(review_db, item.memory_id,
+                                                  True)
+                                review_db_touch(review_db, item.memory_id)
+                            if items:
+                                print(f"[复习] 回访 {len(items)} 条",
+                                      flush=True)
+                        except Exception as exc:
+                            print(f"[复习] 异常：{exc}", flush=True)
 
                     if not explorer.idle_enough():
                         continue
