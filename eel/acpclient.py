@@ -492,7 +492,7 @@ class AcpBackedChat:
                  persona: Any = None, adversary: Any = None,
                  memory: Any = None, memory_call: Any = None,
                  lore: Any = None, behaviour: Any = None,
-                 policy_owner: int = 0) -> None:
+                 policy_owner: int = 0, selfstory: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
@@ -503,6 +503,7 @@ class AcpBackedChat:
         self.lore = lore            # 设定集：对"物"的长期认知
         self.behaviour = behaviour  # 行为层：精力/情绪/好奇心 → 收放
         self.policy_owner = policy_owner   # 主人 QQ，用于破坏性请求的显式授权
+        self.selfstory = selfstory         # 自画像：它对自己的叙述
         self.memory_call = memory_call   # 抽取记忆用的模型调用
         self.memory_scope = bucket
         from .memory_rules import MemoryDebt
@@ -607,6 +608,16 @@ class AcpBackedChat:
                       f"心情 {self.behaviour.state.mood:.2f}）", flush=True)
             except Exception as exc:
                 print(f"[行为] 状态更新失败：{exc}", flush=True)
+
+        # 自画像：比人设短，但给的是"连续性"——它记得自己最近在意什么
+        if self.selfstory is not None:
+            try:
+                block = self.selfstory.render() if callable(
+                    self.selfstory) else str(self.selfstory)
+            except Exception:
+                block = ""
+            if block:
+                prompt = block + "\n\n" + prompt
 
         if self.persona is not None:
             prompt = self.persona.prompt_block() + "\n\n" + prompt

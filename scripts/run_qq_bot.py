@@ -60,6 +60,7 @@ from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
 from eel.behavior import Behaviour  # noqa: E402
 from eel.lorebook import Lorebook  # noqa: E402
+from eel.selfstory import StoryStore  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
 from eel.initiative import InitiativeConfig  # noqa: E402
@@ -262,6 +263,9 @@ def main() -> int:
         if args.memory == "on":
             memory = MemoryStore(data_dir / "memory", hot=hot)
             lore = Lorebook(data_dir / "lore" / "global.jsonl")
+            story_store = StoryStore(data_dir / "self.json")
+            if story_store.load().story:
+                print(f"自画像：v{story_store.load().version} 已加载")
             from integrations.deepseek import make_caller
 
             memory_call = make_caller()
@@ -293,7 +297,8 @@ def main() -> int:
                                               memory_call=memory_call,
                                               lore=lore,
                                               behaviour=behaviour,
-                                              policy_owner=2651208410)
+                                              policy_owner=2651208410,
+                                              selfstory=story_store.load().render())
             return cache[bucket]
 
         evolve_bridge = None
