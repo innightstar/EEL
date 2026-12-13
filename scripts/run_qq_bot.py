@@ -58,6 +58,7 @@ from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
 from eel.adversary import Adversary  # noqa: E402
 from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
+from eel.behavior import Behaviour  # noqa: E402
 from eel.lorebook import Lorebook  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
@@ -134,6 +135,8 @@ def main() -> int:
                     help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
     ap.add_argument("--gate-name", default="鲸鱼娘",
                     help="门控里用的 bot 名字")
+    ap.add_argument("--behavior", choices=("on", "off"), default="on",
+                    help="行为层：精力/情绪/好奇心影响回复的收放")
     ap.add_argument("--keep-awake", choices=("on", "off"),
                     default="on",
                     help="阻止系统休眠（24/7 服务必需）")
@@ -216,6 +219,11 @@ def main() -> int:
         if args.memory == "on":
             memory = MemoryStore(data_dir / "memory", hot=hot)
             lore = Lorebook(data_dir / "lore" / "global.jsonl")
+            behaviour = None
+            if args.behavior == "on":
+                behaviour = Behaviour(path=data_dir / "behavior.json")
+                print(f"行为层：开（精力 {behaviour.state.energy:.2f}，"
+                      f"心情 {behaviour.state.mood:.2f}）")
             from integrations.deepseek import make_caller
 
             memory_call = make_caller()
@@ -245,7 +253,8 @@ def main() -> int:
                                               adversary=adversary,
                                               memory=memory,
                                               memory_call=memory_call,
-                                              lore=lore)
+                                              lore=lore,
+                                              behaviour=behaviour)
             return cache[bucket]
 
         evolve_bridge = None

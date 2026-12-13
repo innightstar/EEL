@@ -78,6 +78,12 @@ class PromptResult:
                 "denied_permissions": self.denied_permissions}
 
 
+def _warmth(text: str) -> float:
+    from .behavior import decayed_warmth
+
+    return decayed_warmth(text)
+
+
 class AcpServer:
     """一个常驻 ACP 进程。线程安全：prompt 串行（协议本身也是一次一条）。"""
 
@@ -485,7 +491,7 @@ class AcpBackedChat:
                  hot: Any = None, hot_ttl_s: int = 3600,
                  persona: Any = None, adversary: Any = None,
                  memory: Any = None, memory_call: Any = None,
-                 lore: Any = None) -> None:
+                 lore: Any = None, behaviour: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
@@ -494,6 +500,7 @@ class AcpBackedChat:
         self.adversary = adversary  # 对抗裁判：回复先过一遍找茬，最多重写一次
         self.memory = memory        # 记忆库（L3 jsonl + L2 镜像）
         self.lore = lore            # 设定集：对"物"的长期认知
+        self.behaviour = behaviour  # 行为层：精力/情绪/好奇心 → 收放
         self.memory_call = memory_call   # 抽取记忆用的模型调用
         self.memory_scope = bucket
         from .memory_rules import MemoryDebt
@@ -548,6 +555,36 @@ class AcpBackedChat:
             text if isinstance(text, str) else str(text))
         # 渲染成"带身份、不带 message_id"的输入，再前置 L0 设定
         prompt = for_agent(text)
+
+        # 行为层：先更新状态，再把状态翻译成写作要求。
+        # 注意这是"收放"不是"表演"——同一个问题在低精力时该更短、更不铺陈。
+        behaviour_action = ""
+        if self.behaviour is not None:
+            try:
+                addressed = getattr(text, "scope", "") == "private"
+                gate = getattr(text, "gate", {}) or {}
+                if gate.get("trigger") == "mention":
+                    addressed = True
+                question = any(mark in raw_text for mark in ("?", "？",
+                                                            "吗", "怎么",
+                                                            "什么", "为什么",
+                                                            "哪"))
+                self.behaviour.on_message(
+                    addressed=addressed, question=question,
+                    warmth=_warmth(raw_text))
+                behaviour_action, why = self.behaviour.decide(
+                    addressed=addressed, question=question,
+                    group=getattr(text, "scope", "") == "group")
+                hint = self.behaviour.style_hint(behaviour_action)
+                if hint:
+                    prompt = hint + "\n\n" + prompt
+                record_hint = f"[行为] {behaviour_action}（{why}）"
+                print(f"[行为] {behaviour_action} · {why}"
+                      f"（精力 {self.behaviour.state.energy:.2f} "
+                      f"心情 {self.behaviour.state.mood:.2f}）", flush=True)
+            except Exception as exc:
+                print(f"[行为] 状态更新失败：{exc}", flush=True)
+
         if self.persona is not None:
             prompt = self.persona.prompt_block() + "\n\n" + prompt
         # 设定注入：只挑本轮提到的人/物，避免把上下文吃光
@@ -587,7 +624,8 @@ class AcpBackedChat:
                                    images=images)
 
         violations = self.persona.audit(result.text) if self.persona else []
-        record = {"ask": raw_text, **result.to_dict(),
+        record = {"ask": raw_text, "behaviour": behaviour_action,
+                  **result.to_dict(),
                   "persona_digest": getattr(self.persona, "digest", ""),
                   "persona_version": getattr(self.persona, "version", 0)}
         if violations:
