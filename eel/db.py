@@ -48,12 +48,17 @@ CREATE TABLE IF NOT EXISTS memory (
     created_at TEXT DEFAULT '',
     superseded_by TEXT DEFAULT '',
     schema_version INTEGER DEFAULT 2,
-    aliases TEXT DEFAULT '[]'
+    aliases TEXT DEFAULT '[]',
+    tier TEXT DEFAULT 'hot',
+    tier_changed_at TEXT DEFAULT '',
+    hits INTEGER DEFAULT 0,
+    last_access_at TEXT DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_memory_scope ON memory(scope);
 CREATE INDEX IF NOT EXISTS idx_memory_key ON memory(scope, key);
 CREATE INDEX IF NOT EXISTS idx_memory_live ON memory(scope, superseded_by);
+CREATE INDEX IF NOT EXISTS idx_memory_tier ON memory(scope, tier);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
     value, key, name,
@@ -110,8 +115,34 @@ def connect(path: Path | str) -> sqlite3.Connection:
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
+    try:
+        conn.executescript(SCHEMA)
+    except sqlite3.OperationalError:
+        # 旧库缺新列：SCHEMA 里的索引会先失败（no such column: tier）。
+        # 先补列，再把建表/建索引重跑一遍。
+        _migrate(conn)
+        conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """给已有表补新列。
+
+    `CREATE TABLE IF NOT EXISTS` 对已存在的表不生效——加列必须显式 ALTER。
+    实测：加了 tier/hits 之后旧库重建直接报错，因为列不存在。
+    """
+    wanted = {
+        "tier": "TEXT DEFAULT 'hot'",
+        "tier_changed_at": "TEXT DEFAULT ''",
+        "hits": "INTEGER DEFAULT 0",
+        "last_access_at": "TEXT DEFAULT ''",
+    }
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(memory)")}
+    for column, decl in wanted.items():
+        if column not in existing:
+            conn.execute(f"ALTER TABLE memory ADD COLUMN {column} {decl}")
+    conn.commit()
 
 
 def rebuild(conn: sqlite3.Connection, memory_root: Path | str,
@@ -190,8 +221,9 @@ def stats(conn: sqlite3.Connection) -> Stats:
 def search(conn: sqlite3.Connection, query: str, scope: str = "",
            limit: int = 8) -> list[dict[str, Any]]:
     """FTS5 关键词检索；查询为空时返回最近的活跃记录。"""
+    live = "superseded_by='' AND tier IN ('hot','warm')"
     if not (query or "").strip():
-        sql = ("SELECT * FROM memory WHERE superseded_by=''"
+        sql = ("SELECT * FROM memory WHERE " + live
                + (" AND scope=?" if scope else "")
                + " ORDER BY created_at DESC LIMIT ?")
         params: tuple[Any, ...] = ((scope, limit) if scope else (limit,))
@@ -200,7 +232,8 @@ def search(conn: sqlite3.Connection, query: str, scope: str = "",
     match = " OR ".join(f'"{term}"' for term in query.split() if term) or '""'
     sql = ("SELECT m.*, bm25(memory_fts) AS score FROM memory_fts "
            "JOIN memory m ON m.rowid = memory_fts.rowid "
-           "WHERE memory_fts MATCH ? AND m.superseded_by=''"
+           "WHERE memory_fts MATCH ? AND m.superseded_by='' "
+           "AND m.tier IN ('hot','warm')"
            + (" AND m.scope=?" if scope else "")
            + " ORDER BY score LIMIT ?")
     params = ((match, scope, limit) if scope else (match, limit))
