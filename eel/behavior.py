@@ -141,6 +141,18 @@ class Behaviour:
         self.state.turns_today += 1
         self._save()
 
+    def on_spoke(self) -> None:
+        """主动开口一次：说完了会累，好奇心也被满足掉一部分。
+
+        这里**不调用 relax**：说话不该回血。之前调了 relax，空闲超过恢复上限时
+        精力反而从 0.85 涨到 0.87（实测），变成"越说越有精神"。
+        """
+        self.state.energy = _clamp(self.state.energy - 0.06)
+        self.state.curiosity = _clamp(self.state.curiosity - 0.35)
+        self.state.last_interaction = self.now()
+        self.state.turns_today += 1
+        self._save()
+
     # ---- 策略 ----
     def decide(self, *, addressed: bool, question: bool,
                group: bool) -> tuple[str, str]:

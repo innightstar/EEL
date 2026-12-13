@@ -40,6 +40,7 @@ class Ticker:
     context_for: Callable[[str], list[str]]
     memory_for: Callable[[str], list[str]] | None = None
     groups: list[str] = field(default_factory=list)
+    behaviour: Any = None       # 行为层：好奇心/精力决定要不要开口
     rng: random.Random = field(default_factory=lambda: random.Random())
     log: Callable[[str], None] = print
     dry_run: bool = False
@@ -55,6 +56,16 @@ class Ticker:
 
     def tick(self, peer: str, now: float | None = None) -> Decision:
         now = now or time.time()
+        if self.behaviour is not None:
+            # 状态差就不主动：累/心情坏/不好奇，比"随机"更像人
+            energy = self.behaviour.state.energy
+            curiosity = self.behaviour.state.curiosity
+            if energy < 0.3:
+                self.log(f"[主动] 不开口：精力 {energy:.2f} 太低")
+                return Decision(False, f"精力 {energy:.2f} 太低")
+            if curiosity < 0.5:
+                self.log(f"[主动] 不开口：好奇心 {curiosity:.2f} 不够")
+                return Decision(False, f"好奇心 {curiosity:.2f} 不够")
         state = self.state()
         decision = decide(self.config, state, now,
                           self._last_activity.get(peer, now - 10 ** 6),
@@ -85,6 +96,12 @@ class Ticker:
                 self.log(f"[主动] 发送失败：{exc}")
                 return Decision(False, f"发送失败：{exc}")
 
+        if self.behaviour is not None:
+            self.behaviour.on_spoke()
+            self.log(f"[主动] 说完之后精力 "
+                     f"{self.behaviour.state.energy:.2f}、好奇心 "
+                     f"{self.behaviour.state.curiosity:.2f}")
+        self.context_for(peer)
         state.count_today += 1
         state.last_fired_at = now
         state.last_text = text[:120]

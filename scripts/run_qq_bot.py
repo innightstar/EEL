@@ -104,6 +104,39 @@ def echo(prompt: str) -> str:
     return f"（本地回声）{last[:60]}"
 
 
+class _Tee:
+    """同时写到控制台和日志文件。
+
+    Start-Process 的 stdout 重定向在这台机器上时灵时不灵（实测 0 字节日志，
+    进程却活着）。日志是排查的唯一依据，不能押在 shell 重定向上。
+    """
+
+    def __init__(self, *streams) -> None:
+        self.streams = [st for st in streams if st is not None]
+
+    def write(self, text: str) -> int:
+        for stream in self.streams:
+            try:
+                stream.write(text)
+            except Exception:
+                pass
+        return len(text)
+
+    def flush(self) -> None:
+        for stream in self.streams:
+            try:
+                stream.flush()
+            except Exception:
+                pass
+
+
+def _tee_log(data_dir: Path) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    handle = (data_dir / "bot.log").open("a", encoding="utf-8", buffering=1)
+    sys.stdout = _Tee(sys.stdout, handle)
+    sys.stderr = _Tee(sys.stderr, handle)
+
+
 def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
     ap = argparse.ArgumentParser()
@@ -125,9 +158,10 @@ def main() -> int:
     ap.add_argument("--acp-patch", default=str(ROOT / "specs" / "acp-image.patch.yml"),
                     help="覆盖 acp profile（让模型声明图片输入）")
     ap.add_argument("--initiative", choices=("off", "dry", "on"),
-                    default="off",
+                    default="on",
                     help="主动开口：off 关 / dry 只生成不发送 / on 真发")
     ap.add_argument("--initiative-prob", type=float, default=0.03)
+    ap.add_argument("--initiative-interval", type=int, default=60)
     ap.add_argument("--initiative-idle", type=int, default=180)
     ap.add_argument("--initiative-cooldown", type=int, default=900)
     ap.add_argument("--group-gate", choices=("off", "mention", "semantic"),
@@ -179,6 +213,7 @@ def main() -> int:
     args = ap.parse_args()
 
     data_dir = Path(args.data_dir)
+    _tee_log(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
 
     if args.offline:
@@ -216,14 +251,17 @@ def main() -> int:
 
         memory = None
         memory_call = None
+        lore = None
+        behaviour = None
+        # 行为层与记忆解耦：关掉记忆也该有精力/情绪，否则 --memory off 时
+        # ticker 拿到的 behaviour 是未定义变量（NameError）。
+        if args.behavior == "on":
+            behaviour = Behaviour(path=data_dir / "behavior.json")
+            print(f"行为层：开（精力 {behaviour.state.energy:.2f}，"
+                  f"心情 {behaviour.state.mood:.2f}）")
         if args.memory == "on":
             memory = MemoryStore(data_dir / "memory", hot=hot)
             lore = Lorebook(data_dir / "lore" / "global.jsonl")
-            behaviour = None
-            if args.behavior == "on":
-                behaviour = Behaviour(path=data_dir / "behavior.json")
-                print(f"行为层：开（精力 {behaviour.state.energy:.2f}，"
-                      f"心情 {behaviour.state.mood:.2f}）")
             from integrations.deepseek import make_caller
 
             memory_call = make_caller()
@@ -287,7 +325,7 @@ def main() -> int:
             print("修正案：关（设定层只读）")
 
         def guarded_factory(incoming):
-            text = incoming.text
+            text = getattr(incoming, "text", "") or ""
             if revert_bridge is not None and revert_bridge.matches(text):
                 return revert_bridge
             if amend_bridge is not None and amend_bridge.matches(text):
@@ -356,13 +394,23 @@ def main() -> int:
     if args.initiative != "off" and args.group_gate != "off":
         groups = [f"group-{g}" for g in allow.groups] if hasattr(
             allow, "groups") else []
+        from eel.onebot import Incoming
+
         chat_cache: dict[str, Any] = {}
+
+        def _fake_incoming(peer: str):
+            """主动开口没有真实消息，但下游要的是 Incoming。
+
+            之前用 type("Inc", ...) 造了个只有 scope/peer_id 的假对象，
+            结果 say() 里读 .text 直接 AttributeError（实测：
+            "生成失败：'Inc' object has no attribute 'text'"）。
+            """
+            return Incoming(scope="group", peer_id=int(peer.split("-", 1)[1]),
+                            user_id=0, text="", message_id="")
 
         def chat_for(peer: str):
             if peer not in chat_cache:
-                chat_cache[peer] = session_factory(
-                    type("Inc", (), {"scope": "group", "peer_id": int(
-                        peer.split("-", 1)[1])})())
+                chat_cache[peer] = session_factory(_fake_incoming(peer))
             return chat_cache[peer]
 
         ticker = Ticker(
@@ -371,16 +419,19 @@ def main() -> int:
                                     cooldown_s=args.initiative_cooldown),
             state_path=data_dir / "initiative.json",
             chat_for=chat_for,
-            send=lambda peer, text: client.send(
-                type("Inc", (), {"scope": "group", "peer_id": int(
-                    peer.split("-", 1)[1])})(), text),
+            send=lambda peer, text: client.send(_fake_incoming(peer), text),
             context_for=lambda peer: gate.history if gate else [],
             memory_for=(lambda peer: [m.value for m in memory.active(peer)]
                         if memory else []),
-            groups=groups, dry_run=args.initiative == "dry")
+            groups=groups, behaviour=behaviour,
+            dry_run=args.initiative == "dry")
         print(f"主动开口：{args.initiative}（p={args.initiative_prob}，"
               f"空闲 {args.initiative_idle}s，冷却 {args.initiative_cooldown}s，"
               f"群 {groups}）")
+
+    if ticker is not None:
+        ticker.start()
+        print(f"主动开口：已启动调度（每 {args.initiative_interval}s 检查一次）")
 
     if getattr(args, "keep_awake", "off") == "on":
         from eel.keepawake import KeepAwake

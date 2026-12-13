@@ -228,11 +228,13 @@ class Bot:
         # 群聊门控：先判断"要不要回"，再决定"要不要思考"。
         # 放在媒体下载之前——不回的消息连图都不用下。
         if self.gate is not None and incoming.scope == "group":
+            # 上下文要记**所有**群消息：只记被跳过的，会让主动开口看到
+            # 一份只有闲聊、没有对话的残缺历史（实测缺陷）。
+            self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
             decision = self.gate.decide(incoming)
             print(f"[门控] {'回' if decision.respond else '不回'}"
                   f" trigger={decision.trigger} {decision.reason}", flush=True)
             if not decision.respond:
-                self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
                 self.skipped_texts.append(incoming.text)
                 return {"ok": True, "reply": "", "skipped": "no-reply",
                         "gate": decision.to_dict()}
