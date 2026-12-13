@@ -250,10 +250,13 @@ class Bot:
             self._cache_media(incoming)
             self._describe_media(incoming)
         session = self.session_for(incoming)
+        policy_info = None
         try:
             # 传整个 Incoming：会话才知道谁发的、带没带图
             out = session.say(incoming)
             reply = out["reply"] if isinstance(out, dict) else str(out)
+            # 策略判定透传：外部否则只能从文案猜"是拒绝还是没听懂"
+            policy_info = out.get("policy") if isinstance(out, dict) else None
         except Exception as exc:              # 会话语义崩了，不能把 QQ 那边堵死
             import traceback
 
@@ -268,7 +271,10 @@ class Bot:
         if self.send_mode == "never":
             print(f"[不发送] 桥已关闭主动发送（mid={incoming.message_id}）",
                   flush=True)
-            return {"ok": True, "skipped": "send-disabled", "reply": reply}
+            result = {"ok": True, "skipped": "send-disabled", "reply": reply}
+            if policy_info:
+                result["policy"] = policy_info
+            return result
 
         # auto：agent 可能已经自己发过同一句（它知道 API 地址），那就别再发
         if self.send_mode == "auto":

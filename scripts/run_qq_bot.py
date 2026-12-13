@@ -292,7 +292,8 @@ def main() -> int:
                                               memory=memory,
                                               memory_call=memory_call,
                                               lore=lore,
-                                              behaviour=behaviour)
+                                              behaviour=behaviour,
+                                              policy_owner=2651208410)
             return cache[bucket]
 
         evolve_bridge = None

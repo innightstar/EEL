@@ -491,7 +491,8 @@ class AcpBackedChat:
                  hot: Any = None, hot_ttl_s: int = 3600,
                  persona: Any = None, adversary: Any = None,
                  memory: Any = None, memory_call: Any = None,
-                 lore: Any = None, behaviour: Any = None) -> None:
+                 lore: Any = None, behaviour: Any = None,
+                 policy_owner: int = 0) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
@@ -501,6 +502,7 @@ class AcpBackedChat:
         self.memory = memory        # 记忆库（L3 jsonl + L2 镜像）
         self.lore = lore            # 设定集：对"物"的长期认知
         self.behaviour = behaviour  # 行为层：精力/情绪/好奇心 → 收放
+        self.policy_owner = policy_owner   # 主人 QQ，用于破坏性请求的显式授权
         self.memory_call = memory_call   # 抽取记忆用的模型调用
         self.memory_scope = bucket
         from .memory_rules import MemoryDebt
@@ -554,6 +556,27 @@ class AcpBackedChat:
         raw_text = getattr(text, "text", None) or (
             text if isinstance(text, str) else str(text))
         # 渲染成"带身份、不带 message_id"的输入，再前置 L0 设定
+        # 策略层：危险请求直接拒，连模型都不调——不给它被说服的机会
+        from .policy import check as policy_check
+        from .policy import log as policy_log
+
+        owner_uid = int(getattr(text, "user_id", 0) or 0)
+        verdict = policy_check(raw_text,
+                              owner=self.policy_owner != 0 and
+                              owner_uid == self.policy_owner,
+                              allow_owner_destructive=False)
+        policy_log(verdict, raw_text,
+                   path=Path("runs") / "policy.log")
+        if not verdict.allow:
+            print(f"[策略] 拒绝 {verdict.category}：{verdict.matched!r}",
+                  flush=True)
+            reply = verdict.refusal_text()
+            record = {"ask": raw_text, "reply": reply,
+                      "policy": verdict.to_dict(),
+                      "behaviour": "", "ok": True, "skipped": "policy-refused"}
+            self.history.append(record)
+            return {"reply": reply, "policy": verdict.to_dict()}
+
         prompt = for_agent(text)
 
         # 行为层：先更新状态，再把状态翻译成写作要求。
