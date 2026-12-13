@@ -20,6 +20,14 @@ from .amend import AMENDABLE, AmendGate
 
 COMMAND = "/amend"
 
+
+def _plain(text: Any) -> str:
+    """Bot 现在传 Incoming（带发送者与消息段），这里只要正文。"""
+    if isinstance(text, str):
+        return text
+    body = getattr(text, "text", None)
+    return str(body if body is not None else text)
+
 TASK = """你要修改这个 AI 系统的**设定层**（宪法）。
 
 目标：{goal}
@@ -42,11 +50,11 @@ class AmendBridge:
     repo: Path
     timeout: float = 600.0
 
-    def matches(self, text: str) -> bool:
-        return text.strip().startswith(COMMAND)
+    def matches(self, text: Any) -> bool:
+        return _plain(text).strip().startswith(COMMAND)
 
     def say(self, text: str) -> dict[str, Any]:
-        reason = text.strip()[len(COMMAND):].strip()
+        reason = _plain(text).strip()[len(COMMAND):].strip()
         if not reason:
             return {"reply": "用法：`/amend <为什么改>`。"
                              "只能改设定层，且不变量只能加不能减。", "ok": False}
@@ -100,8 +108,8 @@ class AmendBridge:
 class RevertBridge:
     gate: AmendGate
 
-    def matches(self, text: str) -> bool:
-        return text.strip().startswith("/revert")
+    def matches(self, text: Any) -> bool:
+        return _plain(text).strip().startswith("/revert")
 
     def say(self, text: str) -> dict[str, Any]:
         commit = self.gate.revert(reason="对话中回退修正案")

@@ -40,6 +40,13 @@ from .evolve import Evolver, FORBIDDEN, Proposal, summarise
 
 COMMAND = "/evolve"
 
+
+def _plain(text: Any) -> str:
+    if isinstance(text, str):
+        return text
+    body = getattr(text, "text", None)
+    return str(body if body is not None else text)
+
 TASK = """你要修改一个 Python 项目（当前目录就是项目根）。
 
 目标：{goal}
@@ -61,11 +68,11 @@ class EvolveBridge:
     server: Any                       # AcpServer（用来开新会话）
     timeout: float = 900.0
 
-    def matches(self, text: str) -> bool:
-        return text.strip().startswith(COMMAND)
+    def matches(self, text: Any) -> bool:
+        return _plain(text).strip().startswith(COMMAND)
 
     def say(self, text: str) -> dict[str, Any]:
-        goal = text.strip()[len(COMMAND):].strip()
+        goal = _plain(text).strip()[len(COMMAND):].strip()
         if not goal:
             return {"reply": "用法：`/evolve <要改什么>`。例："
                              "`/evolve 让 token 估算支持中文标点`",

@@ -196,7 +196,8 @@ class AmendGate:
                         verdict = _parse_verdict(raw)
                     except Exception as exc:
                         verdict = {"approve": False, "reason": f"裁判异常：{exc}"}
-                    reviews.append({"n": i + 1, **verdict})
+                    reviews.append({"n": i + 1, **verdict,
+                                    "raw": str(raw)[:300]})
                     approvals += 1 if verdict.get("approve") else 0
                 if approvals < self.reviewers:
                     blockers.add(f"裁判未全部批准（{approvals}/{self.reviewers}）")
@@ -291,7 +292,10 @@ def _parse_verdict(raw: str) -> dict[str, Any]:
         data = json.loads(text[start:end + 1])
     except json.JSONDecodeError:
         return {"approve": False, "reason": "裁判输出不是合法 JSON"}
-    return {"approve": bool(data.get("approve")),
+    flag = data.get("approve")
+    if isinstance(flag, str):
+        flag = flag.strip().lower() in ("true", "yes", "1")
+    return {"approve": flag is True,
             "reason": str(data.get("reason") or "")[:200]}
 
 
