@@ -193,16 +193,10 @@ def apply_plan(store: MemoryStore, scope: str, plan: Plan) -> dict[str, int]:
             continue
 
         # 把旧记录标成"被这条覆盖"：只追加，不改历史文件
-        path = store._path(scope)
-        lines: list[str] = []
         for old in group.records:
             if old.id == memory.id:
                 continue
-            old.superseded_by = memory.id
-            lines.append(json.dumps(old.to_dict(), ensure_ascii=False))
-        if lines:
-            with path.open("a", encoding="utf-8") as fh:
-                fh.write("\n".join(lines) + "\n")
+            store.mark_superseded(old, memory.id)
 
         if len(group.records) > 1:
             stats["merged"] += 1

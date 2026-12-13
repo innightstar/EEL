@@ -157,10 +157,20 @@ class MemoryStore:
     root: Path
     hot: Any = None                  # RedisHot / FileHot，可空
     hot_ttl_s: int = 7 * 24 * 3600
+    db_path: Path | None = None      # SQLite 索引（派生，可丢）
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
         self.root.mkdir(parents=True, exist_ok=True)
+        # SQLite 只是索引：连不上就只用 JSONL，绝不阻塞记忆
+        self._db = None
+        if self.db_path:
+            try:
+                from . import db as _db
+
+                self._db = _db.connect(Path(self.db_path))
+            except Exception as exc:
+                print(f"[DB] 索引不可用（{exc}），只用 JSONL", flush=True)
 
     # ---- 读写 ----
     def _path(self, scope: str) -> Path:
@@ -243,7 +253,32 @@ class MemoryStore:
                              memory.to_dict(), ttl_s=self.hot_ttl_s)
             except Exception:
                 pass                       # L2 只加速，失败不影响真相
+        self._index(memory)
         return memory, []
+
+    # ---- 索引（派生，可丢） ----
+    def _index(self, memory: "Memory") -> None:
+        if self._db is None:
+            return
+        try:
+            from . import db as _db
+
+            _db.upsert_memory(self._db, memory.to_dict(), memory.scope)
+        except Exception as exc:
+            print(f"[DB] 索引写入失败（不影响记忆）：{exc}", flush=True)
+
+    def mark_superseded(self, old: "Memory", by_id: str) -> None:
+        """把旧记录标成被覆盖：JSONL 追加一行，同时更新索引。"""
+        old.superseded_by = by_id
+        with self._path(old.scope).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(old.to_dict(), ensure_ascii=False) + "\n")
+        if self._db is not None:
+            try:
+                from . import db as _db
+
+                _db.mark_superseded(self._db, old.id, by_id)
+            except Exception:
+                pass
 
     # ---- 检索与注入 ----
     def search(self, scope: str, query: str = "", k: int = 8) -> list[Memory]:
