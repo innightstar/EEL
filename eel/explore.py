@@ -292,7 +292,7 @@ class Explorer:
 def record_gap(reply: str, question: str,
                path: Path | str = "runs/gaps.jsonl") -> bool:
     """回复里说"不知道/没查到"时，把这个问题记成缺口。"""
-    markers = ("不知道", "没查到", "无法验证", "没有依据", "查不到")
+    markers = ("不知道", "不记得", "没查到", "无法验证", "没有依据", "查不到")
     if not any(marker in (reply or "") for marker in markers):
         return False
     if len((question or "").strip()) < 4:

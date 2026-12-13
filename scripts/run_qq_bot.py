@@ -535,6 +535,15 @@ def main() -> int:
 
                     if args.review == "on" and review_db is not None:
                         try:
+                            picked = review_mod.pick_for_real(
+                                review_db, limit=1)
+                            for item in picked:
+                                outcome = review_mod.retrieval_review(
+                                    review_db, item.memory_id)
+                                state = ("找得回" if outcome.get("found")
+                                         else "找不回")
+                                print(f"[复习] 检索 {outcome.get('key')} → "
+                                      f"{state}", flush=True)
                             items = review_mod.due(review_db, limit=3)
                             for item in items:
                                 review_mod.review(review_db, item.memory_id,
