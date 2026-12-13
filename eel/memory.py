@@ -92,9 +92,16 @@ class Memory:
     created_at: str = ""
     superseded_by: str = ""
     ttl_s: int | None = None
+    # 人物/事物：key 用 QQ 号或规范名，这里单独存**可读名称**与别名。
+    # 名字会变、会重名、会被拆；key 不变。
+    name: str = ""
+    aliases: list[str] = field(default_factory=list)
+    schema: int = 2
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "kind": self.kind, "key": self.key,
+                "name": self.name, "aliases": list(self.aliases),
+                "schema": self.schema,
                 "value": self.value, "scope": self.scope,
                 "confidence": round(self.confidence, 2),
                 "source": self.source, "created_at": self.created_at,
@@ -139,7 +146,10 @@ def make(record: dict[str, Any], scope: str, source: str = "") -> Memory:
                   scope=scope,
                   confidence=float(record.get("confidence", 0.5)),
                   source=source, created_at=_now(),
-                  ttl_s=record.get("ttl_s"))
+                  ttl_s=record.get("ttl_s"),
+                  name=str(record.get("name") or ""),
+                  aliases=list(record.get("aliases") or []),
+                  schema=int(record.get("schema") or 2))
 
 
 @dataclass
@@ -177,7 +187,10 @@ class MemoryStore:
                 confidence=float(raw.get("confidence") or 0.5),
                 source=str(raw.get("source") or ""),
                 superseded_by=str(raw.get("superseded_by") or ""),
-                ttl_s=raw.get("ttl_s"))
+                ttl_s=raw.get("ttl_s"),
+                name=str(raw.get("name") or ""),
+                aliases=list(raw.get("aliases") or []),
+                schema=int(raw.get("schema") or 2))
             folded[memory.id] = memory
         return list(folded.values())
 

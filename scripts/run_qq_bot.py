@@ -58,6 +58,7 @@ from eel.chatmem import FileHot, MemoryConfig, make_hot  # noqa: E402
 from eel.adversary import Adversary  # noqa: E402
 from eel.amend import AmendGate  # noqa: E402
 from eel.amend_chat import AmendBridge, RevertBridge  # noqa: E402
+from eel.lorebook import Lorebook  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
 from eel.gate import Gate  # noqa: E402
 from eel.initiative import InitiativeConfig  # noqa: E402
@@ -214,6 +215,7 @@ def main() -> int:
         memory_call = None
         if args.memory == "on":
             memory = MemoryStore(data_dir / "memory", hot=hot)
+            lore = Lorebook(data_dir / "lore" / "global.jsonl")
             from integrations.deepseek import make_caller
 
             memory_call = make_caller()
@@ -242,7 +244,8 @@ def main() -> int:
                                               hot=hot, persona=persona,
                                               adversary=adversary,
                                               memory=memory,
-                                              memory_call=memory_call)
+                                              memory_call=memory_call,
+                                              lore=lore)
             return cache[bucket]
 
         evolve_bridge = None

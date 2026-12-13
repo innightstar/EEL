@@ -484,7 +484,8 @@ class AcpBackedChat:
                  cold: Any = None, timeout: float = 300.0,
                  hot: Any = None, hot_ttl_s: int = 3600,
                  persona: Any = None, adversary: Any = None,
-                 memory: Any = None, memory_call: Any = None) -> None:
+                 memory: Any = None, memory_call: Any = None,
+                 lore: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
@@ -492,6 +493,7 @@ class AcpBackedChat:
         self.persona = persona    # L0：监管层设定，每轮原样注入、不参与折叠
         self.adversary = adversary  # 对抗裁判：回复先过一遍找茬，最多重写一次
         self.memory = memory        # 记忆库（L3 jsonl + L2 镜像）
+        self.lore = lore            # 设定集：对"物"的长期认知
         self.memory_call = memory_call   # 抽取记忆用的模型调用
         self.memory_scope = bucket
         from .memory_rules import MemoryDebt
@@ -548,6 +550,16 @@ class AcpBackedChat:
         prompt = for_agent(text)
         if self.persona is not None:
             prompt = self.persona.prompt_block() + "\n\n" + prompt
+        # 设定注入：只挑本轮提到的人/物，避免把上下文吃光
+        if self.lore is not None:
+            try:
+                block = self.lore.render_block(raw_text)
+            except Exception as exc:
+                print(f"[设定] 注入失败：{exc}", flush=True)
+                block = ""
+            if block:
+                prompt = block + "\n\n" + prompt
+
         # 记忆注入：存了不注入等于没存
         if self.memory is not None:
             from .memory import describe_for_agent
