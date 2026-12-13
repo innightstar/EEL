@@ -470,7 +470,11 @@ def main() -> int:
             ask=_explore_ask, memory=memory, lore=lore, scope="self",
             budget=Budget(max_per_hour=args.explore_per_hour),
             min_idle_s=args.explore_idle,
-            idle_since=lambda: getattr(bot, "last_activity", 0.0))
+            idle_since=lambda: getattr(bot, "last_activity", 0.0),
+            can_learn=(lambda: behaviour.can_study()
+                       if behaviour is not None else True),
+            on_learned=(lambda result: behaviour.on_study()
+                        if behaviour is not None else None))
 
         def _explore_loop() -> None:
             import time as _time

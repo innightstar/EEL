@@ -122,5 +122,58 @@ class TestWarmth(unittest.TestCase):
         self.assertEqual(decayed_warmth("今天几号"), 0)
 
 
+class TestStudyEnergy(unittest.TestCase):
+    """学习要花精力，累了学不动。"""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.b = Behaviour(now=self.clock)
+
+    def test_starts_full(self):
+        self.assertGreater(self.b.state.study, 0.9)
+
+    def test_can_study_when_fresh(self):
+        self.assertTrue(self.b.can_study())
+
+    def test_study_costs_energy(self):
+        before = self.b.state.study
+        self.b.on_study()
+        self.assertLess(self.b.state.study, before)
+        self.assertAlmostEqual(self.b.state.study, before - 0.28, places=2)
+
+    def test_cannot_study_when_drained(self):
+        for _ in range(4):
+            self.b.on_study()
+        self.assertFalse(self.b.can_study())
+
+    def test_low_energy_blocks_study(self):
+        self.b.state.energy = 0.1
+        self.assertFalse(self.b.can_study())
+
+    def test_study_recovers_slowly(self):
+        self.b.on_study()
+        drained = self.b.state.study
+        self.b.state.last_interaction = self.clock()
+        self.clock.value += 3600          # 一小时
+        self.b.relax()
+        self.assertGreater(self.b.state.study, drained)
+        self.assertLess(self.b.state.study - drained, 0.2,
+                        "恢复应该比普通精力慢")
+
+    def test_study_satisfies_curiosity(self):
+        self.b.state.curiosity = 0.9
+        self.b.on_study()
+        self.assertLess(self.b.state.curiosity, 0.9)
+
+    def test_persisted(self):
+        tmp = Path(tempfile.mkdtemp())
+        path = tmp / "state.json"
+        behaviour = Behaviour(path=path, now=self.clock)
+        behaviour.on_study()
+        reloaded = Behaviour(path=path, now=self.clock)
+        self.assertAlmostEqual(reloaded.state.study, behaviour.state.study,
+                               places=2)
+
+
 if __name__ == "__main__":
     unittest.main()

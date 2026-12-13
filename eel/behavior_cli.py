@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--energy", type=float, default=None)
     parser.add_argument("--mood", type=float, default=None)
     parser.add_argument("--curiosity", type=float, default=None)
+    parser.add_argument("--study", type=float, default=None)
     args = parser.parse_args(argv)
 
     behaviour = Behaviour(path=Path(args.path))
@@ -58,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
         behaviour.state.energy = max(0.0, min(1.0, args.energy))
     if args.mood is not None:
         behaviour.state.mood = max(-1.0, min(1.0, args.mood))
+    if args.study is not None:
+        behaviour.state.study = max(0.0, min(1.0, args.study))
     if args.curiosity is not None:
         behaviour.state.curiosity = max(0.0, min(1.0, args.curiosity))
     behaviour._save()

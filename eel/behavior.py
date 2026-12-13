@@ -53,12 +53,14 @@ class State:
     energy: float = 0.8          # 0..1
     mood: float = 0.1            # -1..1
     curiosity: float = 0.3       # 0..1
+    study: float = 1.0           # 学习精力：探索/学习消耗，随时间恢复
     last_interaction: float = 0.0
     turns_today: int = 0
     day: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {"energy": round(self.energy, 3),
+                "study": round(self.study, 3),
                 "mood": round(self.mood, 3),
                 "curiosity": round(self.curiosity, 3),
                 "last_interaction": self.last_interaction,
@@ -91,6 +93,7 @@ class Behaviour:
             energy=float(raw.get("energy") or 0.8),
             mood=float(raw.get("mood") or 0.0),
             curiosity=float(raw.get("curiosity") or 0.3),
+            study=float(raw.get("study", 1.0)),
             last_interaction=float(raw.get("last_interaction") or 0),
             turns_today=int(raw.get("turns_today") or 0),
             day=str(raw.get("day") or ""))
@@ -122,6 +125,8 @@ class Behaviour:
             self.state.energy + idle_minutes * self.energy_recover_per_min)
         self.state.curiosity = _clamp(
             self.state.curiosity + idle_minutes * self.curiosity_recover_per_min)
+        # 学习精力恢复更慢：一小时恢复 0.12，睡一夜（8h）才回满
+        self.state.study = _clamp(self.state.study + idle_minutes * 0.002)
         self.state.mood += (0.0 - self.state.mood) * min(
             1.0, idle_minutes / 120)                 # 情绪缓慢回归中性
         today = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -139,6 +144,18 @@ class Behaviour:
         self.state.mood = _clamp(self.state.mood + warmth)
         self.state.last_interaction = self.now()
         self.state.turns_today += 1
+        self._save()
+
+    def can_study(self, threshold: float = 0.3) -> bool:
+        """有精力学习吗？累的时候学不进去，跟人一样。"""
+        return self.state.study >= threshold and self.state.energy >= 0.25
+
+    def on_study(self, cost: float = 0.28) -> None:
+        """学习一次：学习精力掉一块，普通精力也掉，好奇心被满足一部分。"""
+        self.state.study = _clamp(self.state.study - cost)
+        self.state.energy = _clamp(self.state.energy - 0.08)
+        self.state.curiosity = _clamp(self.state.curiosity - 0.2)
+        self.state.last_interaction = self.now()
         self._save()
 
     def on_spoke(self) -> None:

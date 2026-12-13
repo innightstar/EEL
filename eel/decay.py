@@ -63,11 +63,16 @@ class DecayConfig:
     half_life_days: float = 30.0
     archive_after_days: int = 120
     min_confidence: float = 0.35
+    # 衰减下限：分数不会掉到这以下。
+    # 没有下限时，一条几年没提的记忆分数趋近 0，等于"再也想不起来"；
+    # 有下限，它会停在"冷"（需要显式检索才出现），但不会消失。
+    floor: float = 0.08
 
     def to_dict(self) -> dict[str, Any]:
         return {"half_life_days": self.half_life_days,
                 "archive_after_days": self.archive_after_days,
-                "min_confidence": self.min_confidence}
+                "min_confidence": self.min_confidence,
+                "floor": self.floor}
 
 
 def days_since(stamp: str, now: float | None = None) -> float:
@@ -81,9 +86,8 @@ def days_since(stamp: str, now: float | None = None) -> float:
     return max(0.0, (now - parsed) / 86400)
 
 
-def strength(record: dict[str, Any], config: DecayConfig,
-             now: float | None = None) -> float:
-    """0..1 的"还值不值得主动想起"分数。"""
+def _raw_strength(record: dict[str, Any], config: DecayConfig,
+                  now: float | None = None) -> float:
     confidence = float(record.get("confidence") or 0.5)
     idle = days_since(str(record.get("last_access_at")
                           or record.get("created_at") or ""), now)
@@ -93,6 +97,12 @@ def strength(record: dict[str, Any], config: DecayConfig,
     return min(1.0, confidence * recency * reinforcement)
 
 
+def strength(record: dict[str, Any], config: DecayConfig,
+             now: float | None = None) -> float:
+    """0..1 的"还值不值得主动想起"分数，带下限。"""
+    return max(config.floor, _raw_strength(record, config, now))
+
+
 def classify(record: dict[str, Any], config: DecayConfig,
              now: float | None = None) -> str:
     """返回 hot/warm/cold/archive。保护项永远 hot。"""
@@ -100,10 +110,13 @@ def classify(record: dict[str, Any], config: DecayConfig,
         return "hot"
 
     score = strength(record, config, now)
+    raw = _raw_strength(record, config, now)
     idle = days_since(str(record.get("last_access_at")
                           or record.get("created_at") or ""), now)
 
-    if idle >= config.archive_after_days and score < THRESHOLDS["hot"]:
+    # 只有"很久没动 + 原始分数跌破下限"才归档。
+    # 有下限的分数永远 >= floor，所以不能再用 score 判归档，要用 raw。
+    if idle >= config.archive_after_days and raw < config.floor:
         return "archive"
     for tier in ("hot", "warm", "cold"):
         if score >= THRESHOLDS[tier]:

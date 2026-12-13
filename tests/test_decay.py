@@ -161,5 +161,37 @@ class TestThresholds(unittest.TestCase):
         self.assertGreater(THRESHOLDS["warm"], THRESHOLDS["cold"])
 
 
+class TestFloor(unittest.TestCase):
+    """衰减有下限：再老也不会归零。"""
+
+    def setUp(self):
+        self.config = DecayConfig(half_life_days=30, archive_after_days=120,
+                                  floor=0.08)
+
+    def test_never_below_floor(self):
+        ancient = rec(idle_days=3650, confidence=0.5)
+        self.assertGreaterEqual(strength(ancient, self.config, NOW),
+                                self.config.floor)
+
+    def test_floor_keeps_retrievable(self):
+        old = rec(idle_days=100, confidence=0.9)
+        tier = classify(old, self.config, NOW)
+        self.assertNotEqual(tier, "archive",
+                            "还没到归档期，不该消失")
+
+    def test_archive_needs_both_idle_and_low_raw(self):
+        very_old = rec(idle_days=400, confidence=0.5)
+        self.assertEqual(classify(very_old, self.config, NOW), "archive")
+
+    def test_low_score_but_recent_is_not_archived(self):
+        weak = rec(idle_days=1, confidence=0.05)
+        self.assertNotEqual(classify(weak, self.config, NOW), "archive")
+
+    def test_floor_zero_disables_floor(self):
+        config = DecayConfig(half_life_days=1, floor=0.0)
+        ancient = rec(idle_days=1000, confidence=0.9)
+        self.assertLess(strength(ancient, config, NOW), 0.01)
+
+
 if __name__ == "__main__":
     unittest.main()

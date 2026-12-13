@@ -179,6 +179,8 @@ class Explorer:
     budget: Budget = field(default_factory=Budget)
     timeout_s: float = 180.0
     min_idle_s: float = 300.0
+    can_learn: Any = None       # 回调：还有学习精力吗（行为层提供）
+    on_learned: Any = None      # 学完之后的回调：扣学习精力
     idle_since: Callable[[], float] = field(default=lambda: 0.0)
     now: Callable[[], float] = field(default=time.time)
     log: Callable[[str], None] = print
@@ -189,6 +191,14 @@ class Explorer:
     def explore(self, topic: Topic, raw_dir: Path | str | None = None,
                 ) -> Result:
         result = Result(topic=topic.text)
+        if self.can_learn is not None:
+            try:
+                if not self.can_learn():
+                    result.error = "学习精力不足"
+                    self.log("[探索] 跳过：学习精力不足（累了）")
+                    return result
+            except Exception:
+                pass
         if not self.budget.allow(self.now()):
             result.error = "预算用完"
             self.log(f"[探索] 跳过（预算用完）：{topic.text[:30]}")
@@ -238,6 +248,11 @@ class Explorer:
 
         result.gaps_left = data["gaps_left"]
         result.summary = data["summary"]
+        if result.learned and self.on_learned is not None:
+            try:
+                self.on_learned(result)
+            except Exception:
+                pass
         self.log(f"[探索] 完成：{topic.text[:30]} → 学到 {result.learned} 条，"
                  f"耗时 {elapsed:.0f}s")
         return result
