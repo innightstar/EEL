@@ -63,8 +63,9 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="eel.setting_cli")
     parser.add_argument("action",
-                        choices=("propose", "classify", "author", "retire"))
-    parser.add_argument("--text", required=True)
+                        choices=("propose", "classify", "author", "retire",
+                                 "status"))
+    parser.add_argument("--text", default="")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--patch", default="specs/acp-image.patch.yml")
     parser.add_argument("--timeout", type=float, default=600.0)
@@ -72,6 +73,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm", action="store_true",
                         help="确认身份/形象锚点变更（需主人执行）")
     args = parser.parse_args(argv)
+
+    if args.action != "status" and not args.text.strip():
+        print("需要 --text", file=sys.stderr)
+        return 2
+
+    if args.action == "status":
+        import json as _json
+
+        persona = _json.loads(
+            (Path(args.repo) / "specs" / "eel-persona.json").read_text(
+                encoding="utf-8"))
+        print(f"版本 v{persona.get('version')}")
+        print(f"基础设定：identity 1、style {len(persona.get('style') or [])}、"
+              f"character {sum(len(v) for v in (persona.get('character') or {}).values())}")
+        print(f"自己补充：{len(persona.get('authored') or [])} 条")
+        print(f"已淘汰：{len(persona.get('retired') or [])} 条")
+        for item in persona.get("authored") or []:
+            print(f"  · authored：{item}")
+        for item in persona.get("retired") or []:
+            print(f"  × retired：{str(item)[:80]}")
+        print(f"不变量 {len(persona.get('invariants') or [])} 条（不可删改）")
+        return 0
 
     if args.action == "classify":
         from .setting import arbitrate
