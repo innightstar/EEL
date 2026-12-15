@@ -278,7 +278,19 @@ def main() -> int:
             print(f"行为层：开（精力 {behaviour.state.energy:.2f}，"
                   f"心情 {behaviour.state.mood:.2f}）")
         if args.memory == "on":
-            memory = MemoryStore(data_dir / "memory", hot=hot)
+            embedder = None
+            try:
+                from eel.embed import OnnxEmbedder
+
+                embedder = OnnxEmbedder()
+                print(f"向量：{embedder.dim} 维（本地 bge-small-zh）",
+                      flush=True)
+            except Exception as exc:
+                print(f"向量不可用（退回关键词）：{exc}", flush=True)
+
+            memory = MemoryStore(data_dir / "memory", hot=hot,
+                                 db_path=data_dir / "memory.db",
+                                 embedder=embedder)
             lore = Lorebook(data_dir / "lore" / "global.jsonl")
             story_store = StoryStore(data_dir / "self.json")
             if story_store.load().story:
@@ -532,6 +544,16 @@ def main() -> int:
                                       flush=True)
                             except Exception as exc:
                                 print(f"[睡眠] 巩固失败：{exc}", flush=True)
+
+                    if embedder is not None and review_db is not None:
+                        try:
+                            from eel.embed import ensure_vectors
+
+                            added = ensure_vectors(review_db, embedder)
+                            if added:
+                                print(f"[向量] 补齐 {added} 条", flush=True)
+                        except Exception as exc:
+                            print(f"[向量] 补漏失败：{exc}", flush=True)
 
                     if args.review == "on" and review_db is not None:
                         try:

@@ -158,6 +158,7 @@ class MemoryStore:
     hot: Any = None                  # RedisHot / FileHot，可空
     hot_ttl_s: int = 7 * 24 * 3600
     db_path: Path | None = None      # SQLite 索引（派生，可丢）
+    embedder: Any = None             # 本地 ONNX 小模型（可空）：写入即算向量
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
@@ -266,6 +267,17 @@ class MemoryStore:
             _db.upsert_memory(self._db, memory.to_dict(), memory.scope)
         except Exception as exc:
             print(f"[DB] 索引写入失败（不影响记忆）：{exc}", flush=True)
+            return
+        # 写穿向量：否则新记忆要等下一次全量重建才搜得到
+        if self.embedder is not None:
+            try:
+                from .embed import MODEL_NAME, save_vectors
+
+                text = f"{memory.key}：{memory.value}"
+                vector = self.embedder.encode_one(text, query=False)
+                save_vectors(self._db, MODEL_NAME, [(memory.id, vector)])
+            except Exception as exc:
+                print(f"[向量] 写入失败（不影响记忆）：{exc}", flush=True)
 
     def mark_superseded(self, old: "Memory", by_id: str) -> None:
         """把旧记录标成被覆盖：JSONL 追加一行，同时更新索引。"""
@@ -282,9 +294,26 @@ class MemoryStore:
 
     # ---- 检索与注入 ----
     def search(self, scope: str, query: str = "", k: int = 8) -> list[Memory]:
-        """按 scope + 关键词命中 + 最近更新排序。没有检索词就按时间倒序。"""
+        """按 scope 检索。有向量就用向量（语义），没有退回字符命中。
+
+        原来的实现是"查询里每个字在不在 key+value 里"——太粗了：
+        "他希望你回话有多长" 一个字都对不上 "回答长度控制规则"。
+        """
         items = self.active(scope)
         if query:
+            if self.embedder is not None and self._db is not None:
+                try:
+                    from .embed import search as vector_search
+
+                    rows = vector_search(self._db, self.embedder, query,
+                                         scope=scope, limit=k)
+                    by_id = {memory.id: memory for memory in items}
+                    picked = [by_id[row["id"]] for row in rows
+                              if row["id"] in by_id]
+                    if picked:
+                        return picked
+                except Exception as exc:
+                    print(f"[向量] 检索失败（退回关键词）：{exc}", flush=True)
             terms = [t for t in query if t.strip()]
             scored = []
             for memory in items:
@@ -319,7 +348,7 @@ def describe_for_agent(store: "MemoryStore", scope: str,
         f"共 {count} 条活跃记忆）。\n"
         f"  想知道什么，就**说你要回忆什么**，工具返回条目：\n"
         f"    python -m eel.hippocampus_cli recall --scope {scope} "
-        f"--need \"用户的项目名称\" --need \"他讨厌的称呼\"\n"
+        f"--need \"用户的项目名称\" --need \"他讨厌的称呼\" --vector\n"
         f"    可选：--kinds fact,preference 只看某类；"
         f"--min-confidence 0.6 只要可信的；--limit 5\n"
         f"  要记住什么：\n"

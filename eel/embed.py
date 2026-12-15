@@ -159,3 +159,29 @@ def search(conn, embedder: "OnnxEmbedder", query: str, scope: str = "",
         if len(rows) >= limit:
             break
     return rows
+
+
+MODEL_NAME = "bge-small-zh-v1.5"
+
+
+def ensure_vectors(conn, embedder: "OnnxEmbedder",
+                   model_name: str = MODEL_NAME,
+                   batch_size: int = 32) -> int:
+    """补漏：给"活跃但没有向量"的记忆补算向量。返回补了几条。
+
+    启动时跑一次、探索循环每轮跑一次——这样不会出现"新记忆搜不到"。
+    """
+    from . import db as _db
+
+    _db.ensure_vec_schema(conn)
+    rows = conn.execute(
+        "SELECT id, key, value FROM memory "
+        "WHERE superseded_by='' AND id NOT IN "
+        "(SELECT id FROM memory_vec WHERE model=?)", (model_name,)).fetchall()
+    if not rows:
+        return 0
+    texts = [f"{row[1]}：{row[2]}" for row in rows]
+    vectors = embedder.encode(texts, query=False, batch_size=batch_size)
+    save_vectors(conn, model_name,
+                 [(row[0], vectors[i]) for i, row in enumerate(rows)])
+    return len(rows)
