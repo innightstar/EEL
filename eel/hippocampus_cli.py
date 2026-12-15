@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="逗号分隔的 kind 过滤")
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--min-confidence", type=float, default=0.0)
+    parser.add_argument("--vector", action="store_true",
+                        help="本地向量检索（bge-small-zh ONNX）")
     parser.add_argument("--semantic", action="store_true",
                         help="用 LLM 改写需求，多路检索后合并（慢一点，准一点）")
     parser.add_argument("--kind", default="fact")
@@ -44,7 +46,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", default="runs/qq-bot/memory.db")
 
     args = parser.parse_args(argv)
-    hc = Hippocampus(db_path=Path(args.db), memory_root=args.memory)
+    embedder = None
+    if args.vector:
+        try:
+            from .embed import OnnxEmbedder
+
+            embedder = OnnxEmbedder()
+        except Exception as exc:
+            print(f"向量模型不可用（退回关键词）：{exc}", file=sys.stderr)
+    hc = Hippocampus(db_path=Path(args.db), memory_root=args.memory,
+                     embedder=embedder)
 
     if args.action == "recall":
         needs = args.need or [args.key]

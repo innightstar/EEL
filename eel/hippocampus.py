@@ -99,9 +99,11 @@ class Hippocampus:
 
     def __init__(self, db_path: Path | str | None = None,
                  memory_root: Path | str = "runs/qq-bot/memory",
-                 store: MemoryStore | None = None) -> None:
+                 store: MemoryStore | None = None,
+                 embedder: Any = None) -> None:
         self.store = store or MemoryStore(Path(memory_root))
         self.db_path = Path(db_path) if db_path else None
+        self.embedder = embedder            # 本地 ONNX 小模型（可空）
         self._conn = None
 
     # ---- 内部 ----
@@ -129,6 +131,29 @@ class Hippocampus:
 
         conn = self._memory_db()
         found_any: dict[str, bool] = {need: False for need in cleaned}
+
+        # 向量分支：语义检索（本地小模型，不花 token）
+        if conn is not None and self.embedder is not None:
+            try:
+                from .embed import search as vector_search
+
+                for need in cleaned:
+                    for row in vector_search(conn, self.embedder, need,
+                                             scope=scope, limit=limit):
+                        if kinds and str(row.get("kind")) not in kinds:
+                            continue
+                        if float(row.get("confidence") or 0) < min_confidence:
+                            continue
+                        result.hits.append(Hit(
+                            need=need, id=str(row["id"]),
+                            kind=str(row["kind"]), key=str(row["key"]),
+                            value=str(row["value"])[:300],
+                            confidence=float(row["confidence"]),
+                            source="vec"))
+                        found_any[need] = True
+            except Exception as exc:
+                print(f"[海马体] 向量检索失败（退回关键词）：{exc}",
+                      flush=True)
 
         if conn is not None:
             from . import db as _db

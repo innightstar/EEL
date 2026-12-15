@@ -275,3 +275,17 @@ def log_event(conn: sqlite3.Connection, actor: str, action: str,
                  "VALUES(?,?,?,?)",
                  (time.strftime("%Y-%m-%dT%H:%M:%S"), actor, action, detail))
     conn.commit()
+
+
+def ensure_vec_schema(conn) -> None:
+    """向量表：派生数据，可随时重建。"""
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS memory_vec (
+        id TEXT PRIMARY KEY,
+        model TEXT DEFAULT '',
+        dim INTEGER DEFAULT 0,
+        vec BLOB,
+        updated_at TEXT DEFAULT ''
+    );
+    """)
+    conn.commit()

@@ -13,3 +13,4 @@ runs/
 
 # One-off collection logs (regenerable)
 logs/
+models/
