@@ -174,7 +174,8 @@ def pick_for_real(conn: sqlite3.Connection, now: float | None = None,
 
 
 def recall(conn: sqlite3.Connection, memory_id: str, ask: Any,
-           now: float | None = None) -> dict[str, Any]:
+           now: float | None = None,
+           gap_path: str = "runs/gaps.jsonl") -> dict[str, Any]:
     """真回忆：藏住 value，让模型凭 key 回忆，再比对。
 
     失败不只是"掉回 box 0"，还要登记成缺口——这样探索会去补，
@@ -208,7 +209,7 @@ def recall(conn: sqlite3.Connection, memory_id: str, ask: Any,
     try:
         from .explore import record_gap
 
-        record_gap("我不记得了", f"复查失败：{key} 的内容是什么", "runs/gaps.jsonl")
+        record_gap("我不记得了", f"复查失败：{key} 的内容是什么", gap_path)
     except Exception:
         pass
     return {"ok": True, "passed": False, "box": box,
@@ -234,7 +235,8 @@ def natural_question(key: str) -> str:
 
 
 def retrieval_review(conn: sqlite3.Connection, memory_id: str,
-                     topk: int = 5) -> dict[str, Any]:
+                     topk: int = 5,
+                     gap_path: str = "runs/gaps.jsonl") -> dict[str, Any]:
     """检索测试：这条记录还找得回来吗？
 
     ## 为什么不用"凭记忆回答"
@@ -282,8 +284,7 @@ def retrieval_review(conn: sqlite3.Connection, memory_id: str,
     try:
         from .explore import record_gap
 
-        record_gap("我不记得了", f"检索失败：{key} 的内容是什么",
-                   "runs/gaps.jsonl")
+        record_gap("我不记得了", f"检索失败：{key} 的内容是什么", gap_path)
     except Exception:
         pass
     return {"ok": True, "found": False, "box": box, "key": key,

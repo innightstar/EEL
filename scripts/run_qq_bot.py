@@ -64,8 +64,10 @@ from eel.explore import (  # noqa: E402
     Budget,
     Explorer,
     load_gaps,
+    load_history,
     pick_topics,
     record_gap,
+    save_history,
 )
 from eel.selfstory import StoryStore, update as story_update  # noqa: E402
 from eel.sleep import SleepConfig, sleep  # noqa: E402
@@ -592,11 +594,13 @@ def main() -> int:
                                     memories.append(_json.loads(line))
                                 except Exception:
                                     continue
-                    topics = pick_topics(gaps, memories, limit=1)
+                    topics = pick_topics(gaps, memories, limit=1,
+                                         exclude=load_history())
                     if not topics:
                         continue
                     result = explorer.explore(topics[0],
                                               raw_dir="runs/explore-raw")
+                    save_history(topics[0].text)
                     if result.learned or result.gaps_left:
                         from eel.selflog import record as log_self
                         from eel.selfstory import reinforce

@@ -110,9 +110,14 @@ class Budget:
 
 
 def pick_topics(gaps: list[str], memories: list[dict[str, Any]],
-                limit: int = 3) -> list[Topic]:
-    """挑要查的东西：缺口优先，其次低置信记忆。去重、限长。"""
-    seen: set[str] = set()
+                limit: int = 3,
+                exclude: set[str] | list[str] | tuple[str, ...] = ()) -> list[Topic]:
+    """挑要查的东西：缺口优先，其次低置信记忆。去重、限长。
+
+    `exclude` 是最近研究过的主题——不排掉的话同一个词会被反复研究
+    （实测：bot 连查了 3 次「你是fw吧」）。
+    """
+    seen: set[str] = set(exclude)
     topics: list[Topic] = []
 
     for gap in gaps:
@@ -330,3 +335,42 @@ def load_gaps(path: Path | str = "runs/gaps.jsonl",
             seen.add(gap)
             ordered.append(gap)
     return ordered[:limit]
+
+
+HISTORY_PATH = "runs/explore-history.jsonl"
+
+
+def load_history(path: Path | str = HISTORY_PATH,
+                 days: float = 7.0) -> set[str]:
+    """最近研究过的主题（默认 7 天内不再研究同一主题）。"""
+    target = Path(path)
+    if not target.exists():
+        return set()
+    import time
+
+    cutoff = time.time() - days * 86400
+    topics: set[str] = set()
+    for line in target.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        try:
+            stamp = time.mktime(time.strptime(str(record.get("at") or ""),
+                                              "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            stamp = 0
+        if stamp >= cutoff and record.get("topic"):
+            topics.add(str(record["topic"]))
+    return topics
+
+
+def save_history(topic: str, path: Path | str = HISTORY_PATH) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "topic": topic[:200]}, ensure_ascii=False) + "\n")

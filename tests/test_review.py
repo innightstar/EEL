@@ -147,9 +147,11 @@ class TestRealRecall(Base):
 
     def test_wrong_recall_fails_and_resets_box(self):
         review.review(self.conn, "m1", True, now=NOW)      # 先升到 box1
+        import tempfile as _tf
+
         outcome = review.recall(self.conn, "m1",
-                                lambda prompt: "不知道",
-                                now=NOW)
+                                lambda prompt: "不知道", now=NOW,
+                                gap_path=str(Path(_tf.mkdtemp()) / "gaps.jsonl"))
         self.assertFalse(outcome["passed"])
         self.assertEqual(outcome["box"], 0)
 
@@ -163,7 +165,8 @@ class TestRealRecall(Base):
             import os
 
             os.chdir(tmp)
-            review.recall(self.conn, "m1", lambda prompt: "不知道", now=NOW)
+            review.recall(self.conn, "m1", lambda prompt: "不知道", now=NOW,
+                          gap_path=str(tmp / "runs" / "gaps.jsonl"))
             gap_file = tmp / "runs" / "gaps.jsonl"
             self.assertTrue(gap_file.exists(), "忘了应该登记缺口")
         finally:
