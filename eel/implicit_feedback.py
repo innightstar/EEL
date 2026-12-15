@@ -63,6 +63,7 @@ class FeedbackSignal:
     confidence: float = 0.0       # 0..1
     evidence: str = ""
     prev_reply: str = ""
+    prev_ask: str = ""
     at: str = ""
     source: str = "implicit"
 
@@ -72,6 +73,7 @@ class FeedbackSignal:
                 "confidence": round(self.confidence, 2),
                 "evidence": self.evidence[:200],
                 "prev_reply": self.prev_reply[:160],
+                "prev_ask": self.prev_ask[:160],
                 "at": self.at, "source": self.source}
 
 

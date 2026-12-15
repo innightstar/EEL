@@ -290,6 +290,9 @@ def main() -> int:
             except Exception as exc:
                 print(f"向量不可用（退回关键词）：{exc}", flush=True)
 
+            from eel.reward import RewardModel
+
+            reward_model = RewardModel.load(data_dir / "reward_model.json")
             memory = MemoryStore(data_dir / "memory", hot=hot,
                                  db_path=data_dir / "memory.db",
                                  embedder=embedder)
@@ -330,7 +333,8 @@ def main() -> int:
                                               behaviour=behaviour,
                                               policy_owner=2651208410,
                                               selfstory=story_store.load().render(),
-                                              feedback_path=data_dir / "feedback.jsonl")
+                                              feedback_path=data_dir / "feedback.jsonl",
+                                              reward=reward_model)
             return cache[bucket]
 
         evolve_bridge = None

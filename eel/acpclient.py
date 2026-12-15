@@ -508,7 +508,8 @@ class AcpBackedChat:
                  memory: Any = None, memory_call: Any = None,
                  lore: Any = None, behaviour: Any = None,
                  policy_owner: int = 0, selfstory: Any = None,
-                 feedback_path: Path | None = None) -> None:
+                 feedback_path: Path | None = None,
+                 reward: Any = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
@@ -521,6 +522,7 @@ class AcpBackedChat:
         self.policy_owner = policy_owner   # 主人 QQ，用于破坏性请求的显式授权
         self.selfstory = selfstory         # 自画像：它对自己的叙述
         self.feedback_path = feedback_path  # 隐式反馈落盘（可空）
+        self.reward = reward                # 奖励模型（可空）
         self.memory_call = memory_call   # 抽取记忆用的模型调用
         self.memory_scope = bucket
         from .memory_rules import MemoryDebt
@@ -581,7 +583,10 @@ class AcpBackedChat:
 
             previous = self.history[-1].get("reply", "") if self.history else ""
             if previous and self.feedback_path is not None:
+                previous_ask = (self.history[-1].get("ask", "")
+                                if self.history else "")
                 for signal in fb_extract(previous, raw_text):
+                    signal.prev_ask = str(previous_ask)[:160]
                     fb_record(signal, self.feedback_path,
                               scope=self.memory_scope)
                     fb_apply(signal, self.behaviour)
@@ -762,6 +767,13 @@ class AcpBackedChat:
             pass
 
         record["reply"] = reply[:400]
+        if self.reward is not None:
+            try:
+                score = self.reward.predict(raw_text, reply)
+                record["reward"] = round(score, 3)
+                print(f"[奖励] {score:.2f}", flush=True)
+            except Exception as exc:
+                print(f"[奖励] 计算失败：{exc}", flush=True)
         if self.memory is not None and self.memory_call is not None:
             self._remember(raw_text, reply, record)
         self.history.append(record)
