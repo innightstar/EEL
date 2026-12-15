@@ -64,10 +64,69 @@ class Topic:
     text: str
     reason: str
     score: float = 0.5
+    route: str = "web"           # memory / local / web
 
     def to_dict(self) -> dict[str, Any]:
         return {"topic": self.text, "reason": self.reason,
-                "score": round(self.score, 2)}
+                "score": round(self.score, 2), "route": self.route}
+
+
+# ---- 缺口分类：决定这个缺口该去哪问 ----
+
+MEMORY_MARKERS = (
+    "复查", "我之前说过", "我说过", "你之前说过", "你记不记得", "还记得",
+    "记忆", "我叫什么", "你叫我", "我喜欢", "你记得", "之前聊过",
+)
+
+LOCAL_MARKERS = (
+    "这台机器", "本机", "这台电脑", "c盘", "c 盘", "d盘", "d 盘", "目录",
+    "文件夹", "装没装", "装在哪", "安装", "路径", "进程", "端口", "配置",
+    "文件", "仓库结构", "桌面", "屏幕", "系统版本",
+)
+
+
+def classify_gap(text: str) -> str:
+    """记忆类 / 本地类 / 外部知识类。
+
+    - 记忆类：来自"我之前说过…""复查失败…" → **该问海马体，不该上网**
+    - 本地类：问这台机器的事 → 该用终端/文件工具
+    - 其他：默认上网查
+    """
+    raw = (text or "").strip().lower()
+    if not raw:
+        return "web"
+    if any(marker in raw for marker in MEMORY_MARKERS):
+        return "memory"
+    if any(marker in raw for marker in LOCAL_MARKERS):
+        return "local"
+    return "web"
+
+
+LOCAL_PROMPT = """你缺这个本机上的知识，现在自己去查：
+
+**缺口**：{topic}
+
+要求：
+1. 这个问题答案在**这台机器**上。用终端/文件/桌面工具去查（列目录、看文件、
+   检查进程/服务等），**不要上网搜**——网上没有。
+2. 只写你实际查到的；查不到就直说查不到。
+3. 每条结论带证据（命令或路径），`source_url` 字段里写 `local:<命令/路径>`。
+
+输出严格 JSON：
+{{"findings": [
+  {{"kind": "fact", "key": "短标签（<=40 字）", "value": "一句话结论",
+    "confidence": 0到1, "source_url": "local:检查方法"}}
+], "gaps_left": ["还是没查清的，最多 3 条"], "summary": "一句话：我学到了什么"}}
+
+如果完全查不到，findings 返回空数组，gaps_left 写原因。
+"""
+
+
+def prompt_for(route: str) -> str:
+    """按路由选提示：本地类不许上网，外部知识类才用网页工具。"""
+    if route == "local":
+        return LOCAL_PROMPT
+    return PROMPT
 
 
 @dataclass
@@ -109,6 +168,25 @@ class Budget:
         return max(0, self.max_per_hour - len(self._hits))
 
 
+
+
+def _norm_topic(text: str) -> str:
+    """归一化主题：去掉 key 前缀、空白和标点后比较内容。
+
+    同一条知识在记忆里可能有两个 key（`天火魔龙 菲尔摩杰格` 与
+    `topic/天火魔龙菲尔摩杰格`），不去前缀会被当成两个主题反复研究。
+    """
+    import re
+
+    raw = str(text or "")
+    raw = re.sub(r"(topic|fact|person|pref|constraint|entity)/[^：:]*",
+                 "", raw)
+    raw = re.sub(r"(topic|fact|person|pref|constraint|entity)/", "", raw)
+    raw = raw.split("：", 1)[-1]
+    raw = re.sub(r"[\s，。：:、；;,.!?！？「」『』（）()\[\]\"']", "", raw)
+    return raw
+
+
 def pick_topics(gaps: list[str], memories: list[dict[str, Any]],
                 limit: int = 3,
                 exclude: set[str] | list[str] | tuple[str, ...] = ()) -> list[Topic]:
@@ -117,15 +195,16 @@ def pick_topics(gaps: list[str], memories: list[dict[str, Any]],
     `exclude` 是最近研究过的主题——不排掉的话同一个词会被反复研究
     （实测：bot 连查了 3 次「你是fw吧」）。
     """
-    seen: set[str] = set(exclude)
+    seen: set[str] = {_norm_topic(item) for item in exclude}
     topics: list[Topic] = []
 
     for gap in gaps:
         text = (gap or "").strip()
-        if len(text) < 4 or text in seen:
+        if len(text) < 4 or _norm_topic(text) in seen:
             continue
-        seen.add(text)
-        topics.append(Topic(text=text, reason="自画像里的缺口", score=0.9))
+        seen.add(_norm_topic(text))
+        topics.append(Topic(text=text, reason="自画像里的缺口", score=0.9,
+                            route=classify_gap(text)))
 
     for record in memories:
         try:
@@ -134,12 +213,16 @@ def pick_topics(gaps: list[str], memories: list[dict[str, Any]],
             confidence = 0.5
         key = str(record.get("key") or "").strip()
         value = str(record.get("value") or "").strip()
-        if confidence >= 0.5 or not key or key in seen:
+        norm = _norm_topic(f"{key}：{value}")
+        if (confidence >= 0.5 or not key or norm in seen
+                or _norm_topic(key) in seen):
             continue
-        seen.add(key)
+        seen.add(norm)
+        seen.add(_norm_topic(key))
         topics.append(Topic(text=f"{key}：{value[:60]}",
                             reason=f"置信度低（{confidence:.1f}）",
-                            score=0.5))
+                            score=0.5,
+                            route=classify_gap(f"{key}：{value}")))
     topics.sort(key=lambda t: t.score, reverse=True)
     return topics[:limit]
 
@@ -160,7 +243,7 @@ def parse(raw: str) -> dict[str, Any]:
         if not isinstance(item, dict):
             continue
         source = str(item.get("source_url") or "").strip()
-        if not source.startswith("http"):
+        if not (source.startswith("http") or source.startswith("local:")):
             continue                    # 没来源的结论不收
         findings.append({
             "kind": str(item.get("kind") or "fact"),
@@ -231,7 +314,7 @@ class Explorer:
         self.log(f"[探索] 开始：{topic.text[:40]}（{topic.reason}）")
         started = self.now()
         try:
-            raw = self.ask(PROMPT.format(topic=topic.text))
+            raw = self.ask(prompt_for(topic.route).format(topic=topic.text))
         except Exception as exc:
             result.error = f"查询失败：{exc}"
             self.log(f"[探索] 失败：{exc}")

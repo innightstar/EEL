@@ -41,5 +41,20 @@ class TestHistory(unittest.TestCase):
         self.assertEqual(load_history(self.path), set())
 
 
+class TestNormDedupe(unittest.TestCase):
+    def test_prefix_variants_dedupe(self):
+        from eel.explore import _norm_topic
+
+        left = _norm_topic("天火魔龙 菲尔摩杰格：用户提到某设定")
+        right = _norm_topic("topic/天火魔龙菲尔摩杰格：用户提到某设定")
+        self.assertEqual(left, right)
+
+    def test_history_excludes_other_prefix(self):
+        topics = pick_topics(
+            ["topic/天火魔龙菲尔摩杰格：用户提到某设定"],
+            [], exclude={"天火魔龙 菲尔摩杰格：用户提到某设定"})
+        self.assertEqual(topics, [])
+
+
 if __name__ == "__main__":
     unittest.main()

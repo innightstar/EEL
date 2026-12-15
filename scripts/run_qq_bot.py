@@ -598,7 +598,39 @@ def main() -> int:
                                          exclude=load_history())
                     if not topics:
                         continue
-                    result = explorer.explore(topics[0],
+                    topic = topics[0]
+                    if topic.route == "memory":
+                        # 记忆类缺口：问海马体，不上网（网页上没有答案）
+                        scopes = [path.stem for path in
+                                  sorted((data_dir / "memory").glob("*.jsonl"))]
+                        hits = []
+                        if memory is not None:
+                            for scope_name in scopes:
+                                try:
+                                    hits += memory.search(scope_name,
+                                                          topic.text, k=2)
+                                except Exception:
+                                    continue
+                        if hits:
+                            save_history(topic.text)
+                            from eel.selflog import record as log_self
+                            from eel.selfstory import reinforce
+
+                            print(f"[探索] 记忆类缺口直接命中："
+                                  f"{topic.text[:40]}", flush=True)
+                            if memory is not None:
+                                log_self(memory, "explored",
+                                         f"{topic.text[:40]} → 从记忆找回")
+                            story = story_store.load()
+                            reinforce(story, learned=[],
+                                      resolved=[topic.text])
+                            story_store.save(story, reason="记忆类缺口已找回")
+                        else:
+                            save_history(topic.text)
+                            print(f"[探索] 记忆类缺口没找到，跳过上网："
+                                  f"{topic.text[:40]}", flush=True)
+                        continue
+                    result = explorer.explore(topic,
                                               raw_dir="runs/explore-raw")
                     save_history(topics[0].text)
                     if result.learned or result.gaps_left:
