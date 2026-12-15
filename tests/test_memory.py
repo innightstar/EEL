@@ -133,17 +133,24 @@ class TestDescribe(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_describe_contains_scope_and_path(self):
+    def test_describe_contains_scope_but_not_storage_path(self):
+        """说明书给 scope 和海马体入口，**不给文件路径**。
+
+        会话 Agent 是"意识"：它只需要说想回忆什么；
+        记忆存在哪、什么格式，是海马体的事。
+        """
         text = describe_for_agent(self.store, "user:1")
         self.assertIn("user:1", text)
-        self.assertIn(".jsonl", text)
-        self.assertIn(str(self.tmp.resolve())[:20], text)
+        self.assertIn("hippocampus_cli", text)
+        self.assertNotIn(".jsonl", text,
+                         "不该把存储路径和文件格式暴露给会话 Agent")
+        self.assertNotIn("grep", text)
 
     def test_describe_teaches_need_based_lookup(self):
         """说明书要教"抛需求"，不是"翻文件"。"""
         text = describe_for_agent(self.store, "user:1")
         self.assertIn("--need", text)
-        self.assertIn("memory_cli need", text)
+        self.assertIn("hippocampus_cli recall", text)
         self.assertIn("没找到", text)
         self.assertIn("confidence", text)
 

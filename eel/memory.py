@@ -308,24 +308,24 @@ class MemoryStore:
 
 def describe_for_agent(store: "MemoryStore", scope: str,
                        repo: Path | None = None) -> str:
-    """告诉 agent 记忆在哪、用什么工具查/写。
+    """告诉 agent：记忆由一个独立工具承载，你只负责说"想回忆什么"。
 
-    只注入 `[已知]` 不够：注入是按关键词挑的，没命中它就以为"没有"。
-    所以再给一个**确定的工具**（命令行），读写都过校验——
-    比让它自己 grep 或直接改 jsonl 可靠。
+    不告诉它文件路径、字段、怎么 grep——那不是"意识"该管的，
+    是海马体（记忆器官）该干的。
     """
-    path = store._path(scope).resolve()
-    root = store.root.resolve()
-    work = (repo or Path.cwd()).resolve()
+    count = len(store.active(scope))
     return (
-        f"[记忆层] scope={scope}，共 {len(store.active(scope))} 条活跃记忆，"
-        f"数据在 {path}\n"
-        f"  用法：**抛出你要什么**，工具把条目送回，不要逐条翻文件：\n"
-        f"    python -m eel.memory_cli need --scope {scope} "
-        f"--root \"{root}\" --need \"用户的项目名\" --need \"部署位置\"\n"
-        f"  （可选 --kinds fact,entity 过滤类别；--min-confidence 0.6 只看高置信；"
-        f"--json 取结构化输出）\n"
-        f"  返回按需求分组，并明确哪些需求**没找到**——没找到就是记忆里没有，"
-        f"不要猜。\n"
-        f"  上面的 [已知] 只是自动预取的几条；缺什么就先 need 一次再答。"
+        f"[海马体] 你的长期记忆由独立工具承载（本会话 scope={scope}，"
+        f"共 {count} 条活跃记忆）。\n"
+        f"  想知道什么，就**说你要回忆什么**，工具返回条目：\n"
+        f"    python -m eel.hippocampus_cli recall --scope {scope} "
+        f"--need \"用户的项目名称\" --need \"他讨厌的称呼\"\n"
+        f"    可选：--kinds fact,preference 只看某类；"
+        f"--min-confidence 0.6 只要可信的；--limit 5\n"
+        f"  要记住什么：\n"
+        f"    python -m eel.hippocampus_cli remember --scope {scope} "
+        f"--kind fact --key \"fact/…\" --value \"…\"\n"
+        f"  你也可以完全不要自己调——上面的 [已知] 会自动送几条；"
+        f"但**想不起来时别猜，去问海马体**。\n"
+        f"  返回会按需求分组，并明确哪些没找到——没找到就是没有，不要编。"
     )

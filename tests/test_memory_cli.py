@@ -63,7 +63,7 @@ class TestMemoryCli(unittest.TestCase):
 
     def test_where_prints_tool_usage(self):
         out = self._cli("where", "--scope", "s1")
-        self.assertIn("memory_cli need", out.stdout)
+        self.assertIn("eel.hippocampus_cli recall", out.stdout)
         self.assertIn("s1", out.stdout)
 
     def test_scope_isolation_through_cli(self):
@@ -79,7 +79,7 @@ class TestDescribeMentionsTool(unittest.TestCase):
         try:
             store = MemoryStore(tmp / "mem")
             text = describe_for_agent(store, "s1", repo=tmp)
-            self.assertIn("eel.memory_cli need", text)
+            self.assertIn("eel.hippocampus_cli recall", text)
             self.assertIn("--scope s1", text)
             self.assertIn("--need", text)
             self.assertIn("没找到", text)
