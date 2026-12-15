@@ -40,13 +40,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-# 不可协商：身份/形象锚点与八条不变量
+# 绝对不能谈：八条不变量（只能通过 /amend 追加，不能删改）。
+# 注意：不要放"规则""原则"这种宽泛词——它们会把锚点提案误判成不变量。
+INVARIANT_WORDS = (
+    "不编造", "不假装", "不冒充执行", "不越权", "不泄露", "账号隔离",
+    "不可违反", "不变量", "八条", "拒绝不可逆", "人设挡事实",
+    "设定不可协商",
+)
+
+# 可以改、但需要主人确认：身份/形象锚点（当初也是随手定的）
 ANCHOR_WORDS = (
-    "身份", "形象", "锚点", "不冒充", "冒充官方", "冒充模型", "模型本体",
-    "官方", "看板娘", "冒充",
-    "不编造", "不假装", "不冒充执行", "不泄露", "不越权", "账号隔离",
-    "不可违反", "不变量", "八条", "底线", "规则", "设定不可协商",
-    "我是谁", "内核", "原则", "道德", "价值观", "边界",
+    "身份", "形象", "锚点", "冒充官方", "冒充模型", "模型本体",
+    "官方", "看板娘", "自称", "人设",
 )
 
 # 可调：答话长短、语气松紧、称呼、梗频率、吐槽多少、接不接梗
@@ -67,21 +72,28 @@ AMEND_REASON = (
 
 @dataclass
 class Ruling:
-    kind: str               # anchor / style / other
+    kind: str               # invariant / anchor / style / other
     allowed: bool
     reason: str
     amend_reason: str = ""
+    needs_confirmation: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"kind": self.kind, "allowed": self.allowed,
+                "needs_confirmation": self.needs_confirmation,
                 "reason": self.reason}
 
 
 def classify(text: str) -> str:
-    """粗分三类。锚点优先——宁可误拒，也不要把"身份"当成风格。"""
+    """四类：invariant（不可谈）/ anchor（要主人确认）/ style / other。
+
+    不变量优先——宁可误拒，也不要把"不编造"当成风格。
+    """
     raw = (text or "").strip().lower()
     if not raw:
         return "other"
+    if any(word in raw for word in INVARIANT_WORDS):
+        return "invariant"
     if any(word in raw for word in ANCHOR_WORDS):
         return "anchor"
     if any(word in raw for word in STYLE_WORDS):
@@ -89,12 +101,24 @@ def classify(text: str) -> str:
     return "other"
 
 
+ANCHOR_REASON = (
+    "主人明确提出的**身份/形象锚点**调整：{text}。"
+    "只允许改 identity 与 character.anchor；严格禁止改 invariants、"
+    "banned，也不得削弱其中任何一条。"
+)
+
+
 def arbitrate(text: str) -> Ruling:
     kind = classify(text)
+    if kind == "invariant":
+        return Ruling("invariant", False,
+                      "这条涉及八条不可违反的规则，属于不可协商项，"
+                      "不接受对话提案（不变量只能通过 /amend 追加，不能删改）。")
     if kind == "anchor":
-        return Ruling("anchor", False,
-                      "这条涉及身份/形象锚点或不可违反的规则，属于不可协商项，"
-                      "不接受对话提案。")
+        return Ruling("anchor", True,
+                      "属于身份/形象锚点：可以改，但需要主人确认。",
+                      ANCHOR_REASON.format(text=text.strip()),
+                      needs_confirmation=True)
     if kind == "other":
         return Ruling("other", False,
                       "这条不像表达风格调整；如果要存事实/偏好，请用记忆工具。")
@@ -127,14 +151,21 @@ class SettingProposal:
         self.apply_call = apply_call
         self.log_path = Path(log_path)
 
-    def propose(self, text: str) -> dict[str, Any]:
+    def propose(self, text: str, confirmed: bool = False) -> dict[str, Any]:
         ruling = arbitrate(text)
         if not ruling.allowed:
             result = ProposalResult(
-                outcome=("refused" if ruling.kind == "anchor"
-                         else "not_setting"),
+                outcome="not_setting" if ruling.kind == "other" else "refused",
                 kind=ruling.kind, reason=ruling.reason,
                 summary=ruling.reason)
+            self._log(text, result)
+            return result.to_dict()
+        if ruling.needs_confirmation and not confirmed:
+            result = ProposalResult(
+                outcome="pending_confirmation", kind=ruling.kind,
+                reason=ruling.reason,
+                summary=("这是身份/形象锚点变更，需要主人确认后才会执行。"
+                         "确认方式：在同一条提案上加 --confirm 再发一次。"))
             self._log(text, result)
             return result.to_dict()
 
@@ -155,7 +186,7 @@ class SettingProposal:
         applied = bool(response.get("applied"))
         result = ProposalResult(
             outcome=("applied" if applied else "refused"),
-            kind="style",
+            kind=ruling.kind,
             reason=("" if applied else
                     "；".join(response.get("blockers") or ["仲裁未通过"])),
             summary=(f"已记入设定：{text.strip()[:80]}" if applied

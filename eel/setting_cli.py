@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--patch", default="specs/acp-image.patch.yml")
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--confirm", action="store_true",
+                        help="确认身份/形象锚点变更（需主人执行）")
     args = parser.parse_args(argv)
 
     if args.action == "classify":
@@ -83,11 +85,14 @@ def main(argv: list[str] | None = None) -> int:
         patch = repo / patch
     proposal = SettingProposal(apply_call=_apply_factory(repo, patch,
                                                          args.timeout))
-    result = proposal.propose(args.text)
+    result = proposal.propose(args.text, confirmed=args.confirm)
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     else:
         print(result.get("summary") or result.get("reason") or result)
+        if result.get("outcome") == "pending_confirmation":
+            print(f"确认命令：python -m eel.setting_cli propose --text "
+                  f"\"{args.text}\" --confirm")
         if result.get("outcome") == "applied":
             print(f"（设定版本 v{result.get('version')}，"
                   f"commit {result.get('commit')}，tag {result.get('tag')}）")

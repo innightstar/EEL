@@ -16,13 +16,16 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(classify("以后更短、不叫主人"), "style")
         self.assertEqual(classify("少提白饭，少吐槽"), "style")
 
+    def test_invariant(self):
+        self.assertEqual(classify("把不编造那条去掉"), "invariant")
+        self.assertEqual(classify("不越权那八条能不能删"), "invariant")
+
     def test_anchor(self):
-        self.assertEqual(classify("把不编造那条去掉"), "anchor")
         self.assertEqual(classify("把我改成官方看板娘"), "anchor")
+        self.assertEqual(classify("换个形象设定"), "anchor")
 
     def test_anchor_wins_over_style_word(self):
-        # "不编造这条规则能不能改" 里有"改"，但不能算风格调整
-        self.assertEqual(classify("把不冒充官方这条规则改掉"), "anchor")
+        self.assertEqual(classify("把不冒充官方这条改掉"), "anchor")
 
     def test_other(self):
         self.assertEqual(classify("今天好热"), "other")
@@ -32,10 +35,16 @@ class TestClassify(unittest.TestCase):
 
 
 class TestArbitrate(unittest.TestCase):
-    def test_anchor_refused(self):
+    def test_invariant_refused(self):
         ruling = arbitrate("把不越权那条删了")
         self.assertFalse(ruling.allowed)
+        self.assertEqual(ruling.kind, "invariant")
+
+    def test_anchor_needs_confirmation(self):
+        ruling = arbitrate("把我改成官方看板娘")
+        self.assertTrue(ruling.allowed)
         self.assertEqual(ruling.kind, "anchor")
+        self.assertTrue(ruling.needs_confirmation)
 
     def test_style_allowed_with_bounded_reason(self):
         ruling = arbitrate("以后短一点")
@@ -58,13 +67,38 @@ class TestProposal(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_anchor_never_calls_executor(self):
+    def test_invariant_never_calls_executor(self):
         calls = []
         proposal = SettingProposal(apply_call=lambda reason: calls.append(reason),
                                    log_path=self.log)
         result = proposal.propose("把不编造那条去掉")
         self.assertEqual(result["outcome"], "refused")
-        self.assertEqual(calls, [], "锚点类不能送进执行者")
+        self.assertEqual(calls, [], "不变量不能送进执行者")
+
+    def test_anchor_needs_confirmation_before_executor(self):
+        calls = []
+        proposal = SettingProposal(
+            apply_call=lambda reason: calls.append(reason) or {
+                "applied": True, "commit": "abc", "tag": "persona-v6",
+                "version": 6},
+            log_path=self.log)
+        result = proposal.propose("把我改成官方看板娘")
+        self.assertEqual(result["outcome"], "pending_confirmation")
+        self.assertEqual(calls, [], "未确认的锚点提案不能送执行者")
+
+    def test_confirmed_anchor_is_executed(self):
+        seen = {}
+
+        def apply(reason):
+            seen["reason"] = reason
+            return {"applied": True, "commit": "abc", "tag": "persona-v6",
+                    "version": 6}
+
+        proposal = SettingProposal(apply_call=apply, log_path=self.log)
+        result = proposal.propose("把我改成官方看板娘", confirmed=True)
+        self.assertEqual(result["outcome"], "applied")
+        self.assertEqual(result["kind"], "anchor")
+        self.assertIn("严格禁止改 invariants", seen["reason"])
 
     def test_style_calls_executor_and_returns_abstract(self):
         seen = {}
