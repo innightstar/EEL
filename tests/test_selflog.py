@@ -55,10 +55,24 @@ class TestSelfLog(Base):
 
 
 class TestReinforce(unittest.TestCase):
-    def test_adds_learned_interests(self):
+    def test_one_off_learned_does_not_become_interest(self):
         story = SelfStory(interests=["哨兵机制"])
-        reinforce(story, learned=["sqlite-vec"])
-        self.assertEqual(story.interests[0], "sqlite-vec")
+        reinforce(story, learned=["sqlite-vec", "sqlite-vss"],
+                  topic="sqlite-vec 是什么")
+        self.assertEqual(story.interests, ["哨兵机制"],
+                         "一次性探索不该写进 interests")
+
+    def test_repeated_topic_becomes_interest(self):
+        story = SelfStory(interests=["哨兵机制"])
+        reinforce(story, learned=[], topic="sqlite-vec 是什么")
+        reinforce(story, learned=[], topic="sqlite-vec 是什么")
+        self.assertEqual(story.interests[0], "sqlite-vec是什么")
+
+    def test_counts_persist_in_dict(self):
+        story = SelfStory()
+        reinforce(story, learned=[], topic="某个主题")
+        data = story.to_dict()
+        self.assertEqual(data["topic_counts"].get("某个主题"), 1)
 
     def test_removes_resolved_gap(self):
         story = SelfStory(known_gaps=["星布谷地装没装", "夜航的仓库结构"])
@@ -70,17 +84,12 @@ class TestReinforce(unittest.TestCase):
         reinforce(story, learned=["x"], resolved=["别的事"])
         self.assertEqual(story.known_gaps, ["夜航的仓库结构"])
 
-    def test_dedupes_and_caps_interests(self):
+    def test_caps_promoted_interests(self):
         story = SelfStory(interests=["a", "b", "c", "d"])
-        reinforce(story, learned=["a", "e", "f"])
+        reinforce(story, learned=[], topic="e")
+        reinforce(story, learned=[], topic="e")
         self.assertLessEqual(len(story.interests), 4)
-        self.assertEqual(len(set(story.interests)), len(story.interests))
-        self.assertIn("e", story.interests)
-
-    def test_new_interest_first(self):
-        story = SelfStory(interests=["旧的"])
-        reinforce(story, learned=["新的"])
-        self.assertEqual(story.interests[0], "新的")
+        self.assertEqual(story.interests[0], "e")
 
 
 class TestMaterialIncludesOwnActions(Base):

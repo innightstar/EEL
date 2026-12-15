@@ -71,13 +71,16 @@ class SelfStory:
     opinions: list[dict[str, str]] = field(default_factory=list)
     known_gaps: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
+    # 主题被研究过的次数：一次性的探索不该写进"兴趣"
+    topic_counts: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {"version": self.version, "updated_at": self.updated_at,
                 "story": self.story, "interests": list(self.interests),
                 "opinions": list(self.opinions),
                 "known_gaps": list(self.known_gaps),
-                "sources": list(self.sources)}
+                "sources": list(self.sources),
+                "topic_counts": dict(self.topic_counts)}
 
     def render(self, max_chars: int = 420) -> str:
         if not self.story:
@@ -93,29 +96,47 @@ class SelfStory:
         return "\n".join(lines)
 
 
-def reinforce(story: "SelfStory", learned: list[str],
-              resolved: list[str] | None = None) -> "SelfStory":
-    """把"新学到的东西"和"解掉的缺口"写回自画像。
+def _norm(topic: str) -> str:
+    import re
 
-    这是探索的闭环：没有这一步，它学了一堆东西却说不清"我在学什么"。
+    raw = str(topic or "").strip()
+    raw = re.sub(r"[\s，。：:、；;,.!?！？「」『』（）()]", "", raw)
+    return raw[:40]
+
+
+def reinforce(story: "SelfStory", learned: list[str],
+              resolved: list[str] | None = None,
+              topic: str | None = None,
+              threshold: int = 2) -> "SelfStory":
+    """把探索结果写回自画像。
+
+    ## 为什么 `learned` 不再直接进 interests
+
+    之前每次探索都把所有 finding 的 key 塞进 interests，结果：
+    错查了一次 `fact/x`，interests 变成 "Factur-X的定义 / Factur-X与ZUGFeRD的关系…"；
+    查了一次 `你是fw吧`，变成 "中文网络用语 fw = 废物…"。
+
+    **一次性的探索不等于"我在意"**。现在：
+    - `topic` 被研究一次 → 计数 +1（记在 `topic_counts`）
+    - 计数达到阈值（默认 2）→ 才进入 `interests`
+    - `learned` 只用于日志/记忆，不影响 interests
+
+    `known_gaps` 仍按 `resolved` 移除。
     """
     resolved = resolved or []
-    # 解掉的缺口：文本包含就算解掉（缺口是自然语言，做不了精确匹配）
     if resolved:
         story.known_gaps = [
             gap for gap in story.known_gaps
             if not any(_overlaps(gap, done) for done in resolved)
         ]
-    # 新学到的主题进 interests，去重、限 4 条、新的在前
-    merged = [item for item in learned if item] + list(story.interests)
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for item in merged:
-        key = item.strip()[:40]
-        if key and key not in seen:
-            seen.add(key)
-            ordered.append(key)
-    story.interests = ordered[:4]
+    if topic:
+        key = _norm(topic)
+        if key:
+            story.topic_counts[key] = story.topic_counts.get(key, 0) + 1
+            if story.topic_counts[key] >= threshold:
+                ordered = [key] + [item for item in story.interests
+                                   if item != key]
+                story.interests = ordered[:4]
     return story
 
 
@@ -152,7 +173,10 @@ class StoryStore:
             opinions=[o for o in (raw.get("opinions") or [])
                       if isinstance(o, dict)],
             known_gaps=list(raw.get("known_gaps") or []),
-            sources=list(raw.get("sources") or []))
+            sources=list(raw.get("sources") or []),
+            topic_counts={str(k): int(v) for k, v in
+                          (raw.get("topic_counts") or {}).items()
+                          if isinstance(v, (int, float))})
 
     def save(self, story: SelfStory, reason: str = "") -> SelfStory:
         story.version = self.load().version + 1
@@ -232,5 +256,14 @@ def update(store: StoryStore, memories: list[dict[str, Any]],
         story=data["story"], interests=data["interests"],
         opinions=data["opinions"], known_gaps=data["known_gaps"],
         sources=sorted({str(m.get("scope") or "") for m in memories
-                        if m.get("scope")})[:6] or ["unknown"])
+                        if m.get("scope")})[:6] or ["unknown"],
+        topic_counts=dict(previous.topic_counts))
+    # 重写时模型也会列出"最近学过的主题"——同样不能把一次性主题当兴趣。
+    # 只保留 topic_counts 达到阈值的；之前已晋级的也保留。
+    kept = [item for item in story.interests
+            if previous.topic_counts.get(_norm(item), 0) >= 2]
+    for item in previous.interests:
+        if item not in kept:
+            kept.append(item)
+    story.interests = kept[:4]
     return store.save(story, reason=reason)

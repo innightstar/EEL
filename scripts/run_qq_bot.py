@@ -623,7 +623,8 @@ def main() -> int:
                                          f"{topic.text[:40]} → 从记忆找回")
                             story = story_store.load()
                             reinforce(story, learned=[],
-                                      resolved=[topic.text])
+                                      resolved=[topic.text],
+                                      topic=topic.text)
                             story_store.save(story, reason="记忆类缺口已找回")
                         else:
                             save_history(topic.text)
@@ -646,7 +647,8 @@ def main() -> int:
                         reinforce(story,
                                   learned=learned,
                                   resolved=[topics[0].text]
-                                  if result.learned else [])
+                                  if result.learned else [],
+                                  topic=topics[0].text)
                         story_store.save(story, reason="探索后回流")
                 except Exception as exc:
                     print(f"[探索] 循环异常：{exc}", flush=True)
