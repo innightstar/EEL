@@ -653,10 +653,12 @@ class AcpBackedChat:
                 prompt = block + "\n\n" + prompt
 
         # 记忆注入：存了不注入等于没存
+        memory_block = ""
         if self.memory is not None:
             from .memory import describe_for_agent
 
             block = self.memory.render_block(self.memory_scope, raw_text)
+            memory_block = block
             if block:
                 prompt = block + "\n\n" + prompt
             prompt = describe_for_agent(
@@ -695,7 +697,8 @@ class AcpBackedChat:
             critique = self.adversary.review(
                 question=raw_text, reply=reply,
                 persona_block=(self.persona.prompt_block()
-                               if self.persona is not None else ""))
+                               if self.persona is not None else ""),
+                memory_block=memory_block)
             record["adversary"] = critique.to_dict()
             print(f"[对抗] {critique.summary()}", flush=True)
             for issue in critique.issues[:3]:

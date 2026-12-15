@@ -113,7 +113,8 @@ class Stats:
 def connect(path: Path | str) -> sqlite3.Connection:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), timeout=10)
+    conn = sqlite3.connect(str(target), timeout=30,
+                           check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:
         conn.executescript(SCHEMA)

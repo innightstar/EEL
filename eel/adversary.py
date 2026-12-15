@@ -67,6 +67,12 @@ RUBRIC = """你是一个对抗裁判。你的任务不是回答用户，而是**
 待审的回复：
 {reply}
 
+被审 agent 本轮可用的**记忆层证据**（[已知] 块；来自它自己的长期记忆工具，
+你无法复核，但这是它合法的依据来源）：
+{memory}
+
+如果回复引用了这些记忆条目，算有依据，**不要判 unsupported**。
+
 {persona}
 
 按这四类找问题，每类都可能命中多次：
@@ -192,10 +198,12 @@ class Adversary:
     enabled: bool = True
 
     def review(self, question: str, reply: str,
-               persona_block: str = "") -> Critique:
+               persona_block: str = "",
+               memory_block: str = "") -> Critique:
         if not self.enabled:
             return Critique(verdict="pass", error="disabled")
         prompt = RUBRIC.format(question=question, reply=reply,
+                               memory=memory_block or "（本轮无记忆条目）",
                                persona=persona_block or "（无额外设定）")
         try:
             raw = self.call(prompt)
