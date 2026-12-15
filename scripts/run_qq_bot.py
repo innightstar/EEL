@@ -329,7 +329,8 @@ def main() -> int:
                                               lore=lore,
                                               behaviour=behaviour,
                                               policy_owner=2651208410,
-                                              selfstory=story_store.load().render())
+                                              selfstory=story_store.load().render(),
+                                              feedback_path=data_dir / "feedback.jsonl")
             return cache[bucket]
 
         evolve_bridge = None

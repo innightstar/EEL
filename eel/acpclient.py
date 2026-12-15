@@ -507,7 +507,8 @@ class AcpBackedChat:
                  persona: Any = None, adversary: Any = None,
                  memory: Any = None, memory_call: Any = None,
                  lore: Any = None, behaviour: Any = None,
-                 policy_owner: int = 0, selfstory: Any = None) -> None:
+                 policy_owner: int = 0, selfstory: Any = None,
+                 feedback_path: Path | None = None) -> None:
         self.bucket = bucket
         self.sessions = sessions
         self.cold = cold          # L3：完整记录（只追加）
@@ -519,6 +520,7 @@ class AcpBackedChat:
         self.behaviour = behaviour  # 行为层：精力/情绪/好奇心 → 收放
         self.policy_owner = policy_owner   # 主人 QQ，用于破坏性请求的显式授权
         self.selfstory = selfstory         # 自画像：它对自己的叙述
+        self.feedback_path = feedback_path  # 隐式反馈落盘（可空）
         self.memory_call = memory_call   # 抽取记忆用的模型调用
         self.memory_scope = bucket
         from .memory_rules import MemoryDebt
@@ -571,8 +573,26 @@ class AcpBackedChat:
         # text 可能是 Incoming（带发送者与消息段）或普通字符串
         raw_text = getattr(text, "text", None) or (
             text if isinstance(text, str) else str(text))
+        # 隐式反馈：这一句可能是在评价上一轮的回复
+        try:
+            from .implicit_feedback import apply as fb_apply
+            from .implicit_feedback import extract as fb_extract
+            from .implicit_feedback import record as fb_record
+
+            previous = self.history[-1].get("reply", "") if self.history else ""
+            if previous and self.feedback_path is not None:
+                for signal in fb_extract(previous, raw_text):
+                    fb_record(signal, self.feedback_path,
+                              scope=self.memory_scope)
+                    fb_apply(signal, self.behaviour)
+                    print(f"[反馈] {signal.kind}/{signal.target} "
+                          f"conf={signal.confidence} "
+                          f"证据={signal.evidence[:30]}", flush=True)
+        except Exception as exc:
+            print(f"[反馈] 提取异常：{exc}", flush=True)
+
         # 渲染成"带身份、不带 message_id"的输入，再前置 L0 设定
-        # 策略层：危险请求直接拒，连模型都不调——不给它被说服的机会
+        # 策略层：危险请求直接拒，连模型都不调——不给它说服的机会
         from .policy import check as policy_check
         from .policy import log as policy_log
 
