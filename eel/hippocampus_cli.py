@@ -15,7 +15,7 @@ import io
 import sys
 from pathlib import Path
 
-from .hippocampus import Hippocampus
+from .hippocampus import Hippocampus, Recall
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="逗号分隔的 kind 过滤")
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--min-confidence", type=float, default=0.0)
+    parser.add_argument("--semantic", action="store_true",
+                        help="用 LLM 改写需求，多路检索后合并（慢一点，准一点）")
     parser.add_argument("--kind", default="fact")
     parser.add_argument("--key", default="")
     parser.add_argument("--value", default="")
@@ -50,8 +52,22 @@ def main(argv: list[str] | None = None) -> int:
             print("至少给一个 --need", file=sys.stderr)
             return 2
         kinds = [k for k in args.kinds.split(",") if k] or None
-        result = hc.recall(args.scope, needs, kinds=kinds, limit=args.limit,
-                           min_confidence=args.min_confidence)
+        if args.semantic:
+            from .semantic import make_expander, semantic_recall
+
+            expand = make_expander()
+            merged = Recall()
+            for need in needs:
+                one = semantic_recall(hc, args.scope, need, expand,
+                                      limit=args.limit)
+                merged.hits.extend(one.hits)
+                if one.unmet:
+                    merged.unmet.extend(one.unmet)
+            result = merged
+        else:
+            result = hc.recall(args.scope, needs, kinds=kinds,
+                               limit=args.limit,
+                               min_confidence=args.min_confidence)
         print(result.render())
         return 0
 
