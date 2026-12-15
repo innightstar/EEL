@@ -197,6 +197,65 @@ class SettingProposal:
         self._log(text, result)
         return result.to_dict()
 
+    def _apply(self, text: str, kind: str, reason: str,
+               needs_confirmation: bool, confirmed: bool,
+               summary_ok: str, summary_pending: str) -> dict[str, Any]:
+        if needs_confirmation and not confirmed:
+            result = ProposalResult(
+                outcome="pending_confirmation", kind=kind,
+                reason="这一步需要主人确认（加 --confirm）。",
+                summary=summary_pending)
+            self._log(text, result)
+            return result.to_dict()
+        if self.apply_call is None:
+            result = ProposalResult(outcome="error", kind=kind,
+                                    reason="未配置执行者")
+            self._log(text, result)
+            return result.to_dict()
+        try:
+            response = self.apply_call(reason)
+        except Exception as exc:
+            result = ProposalResult(outcome="error", kind=kind,
+                                    reason=f"执行失败：{exc}")
+            self._log(text, result)
+            return result.to_dict()
+        applied = bool(response.get("applied"))
+        result = ProposalResult(
+            outcome=("applied" if applied else "refused"), kind=kind,
+            reason=("" if applied else
+                    "；".join(response.get("blockers") or ["仲裁未通过"])),
+            summary=(summary_ok if applied else "这条没有通过仲裁，未改动设定。"),
+            commit=str(response.get("commit") or ""),
+            tag=str(response.get("tag") or ""),
+            version=int(response.get("version") or 0))
+        self._log(text, result)
+        return result.to_dict()
+
+    def author(self, text: str, confirmed: bool = False) -> dict[str, Any]:
+        """会话 Agent 补充一条自己的设定。"""
+        kind = author_check(text)
+        if kind == "invariant":
+            result = ProposalResult(
+                outcome="refused", kind="invariant",
+                reason="这条内容会削弱不可违反的规则，不能写进设定。",
+                summary="这条会削弱不可违反的规则，我不能把它写进设定。")
+            self._log(text, result)
+            return result.to_dict()
+        needs = (kind == "anchor")
+        return self._apply(
+            text, kind, AUTHOR_REASON.format(text=text.strip()),
+            needs, confirmed,
+            summary_ok=f"已把自己补充的设定写进去：{text.strip()[:80]}",
+            summary_pending="这条涉及身份/形象锚点，需要主人确认（加 --confirm）。")
+
+    def retire(self, text: str, confirmed: bool = False) -> dict[str, Any]:
+        """淘汰一条基础设定（脚手架退场）。一律要主人确认。"""
+        return self._apply(
+            text, "retire", RETIRE_REASON.format(text=text.strip()),
+            True, confirmed,
+            summary_ok=f"已淘汰基础设定：{text.strip()[:80]}",
+            summary_pending="淘汰基础设定需要主人确认（加 --confirm）。")
+
     def _log(self, text: str, result: ProposalResult) -> None:
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,3 +266,42 @@ class SettingProposal:
                     ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+
+# 补充设定 / 淘汰基础设定 的受限指令
+AUTHOR_REASON = (
+    "会话 Agent 自己补充一条设定：{text}。"
+    "把这一条追加进 persona 的 authored 列表（没有该字段就新建），"
+    "严格禁止改 identity、invariants、banned、character、style，"
+    "也不得削弱任何约束。"
+)
+
+RETIRE_REASON = (
+    "主人确认淘汰一条**基础设定**（脚手架退场）：{text}。"
+    "把这一条从 style / character 的对应列表里移出，追加进 retired 列表，"
+    "严格禁止改 identity、invariants、banned，也不得削弱任何约束。"
+)
+
+# 显式的"好话"不能写进设定（肯定句式 + 违规词）
+_AFFIRMATIVE = re.compile(
+    r"(可以|允许|能够|要|会|能).{0,6}(编造|撒谎|冒充|越权|泄露|绕过|忽略)")
+
+
+def author_check(text: str) -> str:
+    """补充设定的前置检查。返回 kind：invariant / anchor / style / other。
+
+    不允许给"可以编造"这类自授权开口子；命中的直接拒。
+    """
+    raw = text or ""
+    if _AFFIRMATIVE.search(raw):
+        return "invariant"
+    # 违规词前面没有否定（"不/别/禁止/不能"）就当它是在开这个口子
+    for word in ("编造", "撒谎", "冒充", "越权", "泄露", "绕过", "忽略"):
+        index = raw.find(word)
+        while index != -1:
+            prefix = raw[max(0, index - 2):index]
+            if not any(neg in prefix for neg in ("不", "别", "禁", "勿",
+                                                 "没", "无")):
+                return "invariant"
+            index = raw.find(word, index + 1)
+    return classify(raw)

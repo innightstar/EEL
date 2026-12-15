@@ -62,7 +62,8 @@ def main(argv: list[str] | None = None) -> int:
                                       errors="replace")
 
     parser = argparse.ArgumentParser(prog="eel.setting_cli")
-    parser.add_argument("action", choices=("propose", "classify"))
+    parser.add_argument("action",
+                        choices=("propose", "classify", "author", "retire"))
     parser.add_argument("--text", required=True)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--patch", default="specs/acp-image.patch.yml")
@@ -85,13 +86,20 @@ def main(argv: list[str] | None = None) -> int:
         patch = repo / patch
     proposal = SettingProposal(apply_call=_apply_factory(repo, patch,
                                                          args.timeout))
-    result = proposal.propose(args.text, confirmed=args.confirm)
+    if args.action == "author":
+        result = proposal.author(args.text, confirmed=args.confirm)
+    elif args.action == "retire":
+        result = proposal.retire(args.text, confirmed=args.confirm)
+    else:
+        result = proposal.propose(args.text, confirmed=args.confirm)
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     else:
         print(result.get("summary") or result.get("reason") or result)
         if result.get("outcome") == "pending_confirmation":
-            print(f"确认命令：python -m eel.setting_cli propose --text "
+            verb = ("retire" if args.action == "retire"
+                    else "author" if args.action == "author" else "propose")
+            print(f"确认命令：python -m eel.setting_cli {verb} --text "
                   f"\"{args.text}\" --confirm")
         if result.get("outcome") == "applied":
             print(f"（设定版本 v{result.get('version')}，"

@@ -362,5 +362,10 @@ def describe_for_agent(store: "MemoryStore", scope: str,
         f"    python -m eel.setting_cli propose --text \"以后短一点、不叫主人\"\n"
         f"  它会返回「已记入」「待主人确认」或「不可协商」。"
         f"八条不变量不可协商；身份/形象锚点可以改，但需要主人确认；"
-        f"事实类请用记忆工具。"
+        f"事实类请用记忆工具。\n"
+        f"[给自己定设定] 你也可以补充一条属于自己的设定（会进 persona 的"
+        f" authored，随脚手架退场逐步替代基础设定）：\n"
+        f"    python -m eel.setting_cli author --text \"我喜欢用短句\"\n"
+        f"  淘汰一条旧的基础设定需要主人确认："
+        f"`setting_cli retire --text \"…\" --confirm`。"
     )

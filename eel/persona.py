@@ -71,6 +71,10 @@ class Persona:
     # 用 dict 而不是固定字段，是因为形象会随品牌叙事演进，不该逼着改 schema。
     character: dict[str, tuple[str, ...]] = field(default_factory=dict)
     sources: tuple[str, ...] = ()
+    # 会话 Agent 自己补的设定（脚手架退场后，这些就是它的设定）
+    authored: tuple[str, ...] = ()
+    # 被淘汰的基础设定：留着痕迹，不再注入
+    retired: tuple[str, ...] = ()
 
     # ---- 渲染 ----
     def prompt_block(self) -> str:
@@ -91,6 +95,8 @@ class Persona:
             lines.append(f"- 对话对象：{self.audience}")
         if self.style:
             lines.append("- 风格：" + "；".join(self.style))
+        if self.authored:
+            lines.append("- 自己补充的：" + "；".join(self.authored))
         if self.invariants:
             lines.append("- 不可违反：")
             lines += [f"  {i + 1}. {rule}" for i, rule in enumerate(self.invariants)]
@@ -113,6 +119,8 @@ class Persona:
         return {"version": self.version, "identity": self.identity,
                 "audience": self.audience, "invariants": list(self.invariants),
                 "banned": list(self.banned), "style": list(self.style),
+                "authored": list(self.authored),
+                "retired": list(self.retired),
                 "character": {k: list(v) for k, v in self.character.items()},
                 "sources": list(self.sources),
                 "digest": self.digest, "source": self.source}
@@ -170,13 +178,17 @@ def load(path: Path | str) -> Persona:
             "banned": list(as_tuple("banned")),
             "style": list(as_tuple("style")),
             "character": {k: list(v) for k, v in character.items()},
-            "sources": list(sources)}
+            "sources": list(sources),
+            "authored": list(as_tuple("authored")),
+            "retired": list(as_tuple("retired"))}
     return Persona(version=version, identity=body["identity"],
                    audience=body["audience"],
                    invariants=tuple(body["invariants"]),
                    banned=tuple(body["banned"]), style=tuple(body["style"]),
                    digest=_digest(body), source=str(target),
-                   character=character, sources=tuple(sources))
+                   character=character, sources=tuple(sources),
+                   authored=as_tuple("authored"),
+                   retired=as_tuple("retired"))
 
 
 def update(path: Path | str, *, changes: dict[str, Any], reason: str,
