@@ -105,7 +105,8 @@ class TestStore(unittest.TestCase):
         store = self._store()
         store.add({"kind": "fact", "key": "项目", "value": "EEL"}, "user:1")
         block = store.render_block("user:1", "项目")
-        self.assertIn("[已知]", block)
+        self.assertIn("你记得的事", block)
+        self.assertNotIn("记忆层", block)
         self.assertIn("EEL", block)
 
     def test_mirror_to_hot(self):

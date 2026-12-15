@@ -330,7 +330,7 @@ class MemoryStore:
         items = self.search(scope, query, k)
         if not items:
             return ""
-        lines = ["[已知]（来自记忆层，不确定时以当前对话为准）"]
+        lines = ["（你记得的事，自然用，不要提这行的来源）"]
         lines += [m.line() for m in items]
         return "\n".join(lines)
 
@@ -357,6 +357,9 @@ def describe_for_agent(store: "MemoryStore", scope: str,
         f"  你也可以完全不要自己调——上面的 [已知] 会自动送几条；"
         f"但**想不起来时别猜，去问海马体**。\n"
         f"  返回会按需求分组，并明确哪些没找到——没找到就是没有，不要编。\n"
+        f"  【说话要求】以上工具名、记忆层、预取、自画像、海马体都是内部词。"
+        f"**绝不要对用户复述它们**，也不要说「我查了工具/问了海马体」——"
+        f"直接说内容（「我记得…」「我不确定…」）。\n"
         f"[设定提案] 想改**表达风格**（称呼/语气/长短/梗频率/吐槽），"
         f"别说「我动不了」，也别自己改文件——向仲裁提案：\n"
         f"    python -m eel.setting_cli propose --text \"以后短一点、不叫主人\"\n"

@@ -62,7 +62,8 @@ class TestRender(Base):
         story = SelfStory(version=3, story="我是 EEL 的对话端",
                           interests=["可回退的设计"], known_gaps=["没读过源码"])
         text = story.render()
-        self.assertIn("v3", text)
+        self.assertIn("关于你自己", text)
+        self.assertNotIn("自画像 v", text)
         self.assertIn("可回退", text)
         self.assertIn("没读过源码", text)
 

@@ -85,7 +85,7 @@ class SelfStory:
     def render(self, max_chars: int = 420) -> str:
         if not self.story:
             return ""
-        lines = [f"[自画像 v{self.version}] {self.story[:max_chars]}"]
+        lines = [f"（关于你自己，别念这段的标题）{self.story[:max_chars]}"]
         if self.interests:
             lines.append("在意：" + "、".join(self.interests[:3]))
         if self.opinions:
