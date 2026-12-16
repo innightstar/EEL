@@ -670,6 +670,8 @@ def main() -> int:
         KeepAwake().start()
 
     bot = Bot(client, session_factory, allowlist=allow, gate=gate,
+              gate_log=(data_dir / "group-decisions.jsonl"
+                        if args.group_gate != "off" else None),
               ticker=ticker,
               notify_denied=args.notify_denied,
               send_mode="never" if args.dry_run else args.send,

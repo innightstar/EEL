@@ -51,7 +51,7 @@ from queue import Empty, Queue
 from typing import Any
 
 from .adversary import revision_prompt
-from .qqtext import for_agent
+from .qqtext import for_agent, is_no_reply
 
 EXE = os.environ.get("DSH_NODE_EXECUTABLE",
                      r"D:\DeepseekHarness\DeepSeek Harness.exe")
@@ -504,8 +504,9 @@ def context_block(lines: list[str], max_lines: int = 12,
         return ""
     cleaned = cleaned[-max_lines:]
     rows = "\n".join(f"- {line[:max_chars]}" for line in cleaned)
-    return ("[群聊上下文] 群里最近的对话（供你理解本轮语境，"
-            "不要逐条复述，也不要提这个块）：\n" + rows)
+    return ("[群聊上下文] 群里最近的对话（这些是群里真实发生过的消息，"
+            "你可以据此理解并引用；不要逐条复述，也不要提这个块，"
+            "更不要声称『没收到/没看到』这些话）：\n" + rows)
 
 
 class AcpBackedChat:
@@ -640,10 +641,15 @@ class AcpBackedChat:
 
         prompt = for_agent(text)
 
+        # 群聊：Agent 自己决定接不接话（门控在它之后才判）
+        if getattr(text, "scope", "") == "group":
+            prompt = ("[群聊参与] 群里每条通过准入的消息都会送到你面前。"
+                      "你判断这轮要不要接：想接就正常回；不想接就**只输出** "
+                      "[[不回]]（不要其他文字）。\n\n" + prompt)
         # 群聊上下文：门控早就看得到历史，Agent 以前只看到当前这一条
-        block = context_block(getattr(text, "context", []) or [])
-        if block:
-            prompt = block + "\n\n" + prompt
+        group_block = context_block(getattr(text, "context", []) or [])
+        if group_block:
+            prompt = group_block + "\n\n" + prompt
 
         # 行为层：先更新状态，再把状态翻译成写作要求。
         # 注意这是"收放"不是"表演"——同一个问题在低精力时该更短、更不铺陈。
@@ -737,12 +743,15 @@ class AcpBackedChat:
             reply = f"（agent 没有给出回答：{result.stop_reason}）"
 
         # 对抗校验：独立上下文找茬，最多重写一次（防两边互相抬杠）
-        if self.adversary is not None and reply.strip() and not violations:
+        # [[不回]] 是 Agent 自己决定的"这轮不接话"——不让裁判把它重写成回复
+        if (self.adversary is not None and reply.strip() and not violations
+                and not is_no_reply(reply)):
             critique = self.adversary.review(
                 question=raw_text, reply=reply,
                 persona_block=(self.persona.prompt_block()
                                if self.persona is not None else ""),
-                memory_block=memory_block)
+                memory_block=memory_block,
+                group_context=group_block)
             record["adversary"] = critique.to_dict()
             print(f"[对抗] {critique.summary()}", flush=True)
             for issue in critique.issues[:3]:

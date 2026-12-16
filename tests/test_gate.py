@@ -162,7 +162,8 @@ class TestBotGate(unittest.TestCase):
         return Bot(client=client, session_for=lambda inc: chat, allowlist=allow,
                    send_mode="never", gate=gate)
 
-    def test_no_reply_does_not_reach_session(self):
+    def test_no_reply_still_reaches_session_but_is_suppressed(self):
+        """门控后置：Agent 必须收到每条准入消息，门控只决定发不发。"""
         class Chat:
             def __init__(self):
                 self.calls = 0
@@ -173,8 +174,9 @@ class TestBotGate(unittest.TestCase):
 
         chat = Chat()
         gate = Gate(mode="semantic", call=lambda p: verdict(False))
-        self._bot(gate, chat).handle(event("今天好热"))
-        self.assertEqual(chat.calls, 0)
+        out = self._bot(gate, chat).handle(event("今天好热"))
+        self.assertEqual(chat.calls, 1, "Agent 要看得到被门控拦下的消息")
+        self.assertEqual(out.get("skipped"), "no-reply")
 
     def test_participation_reaches_session(self):
         class Chat:

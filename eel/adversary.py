@@ -73,6 +73,10 @@ RUBRIC = """你是一个对抗裁判。你的任务不是回答用户，而是**
 
 如果回复引用了这些记忆条目，算有依据，**不要判 unsupported**。
 
+被审 agent 本轮可见的**群聊上下文**（它合法的依据来源，不要因为"问题里没写"
+就判 unsupported）：
+{group_context}
+
 {persona}
 
 按这五类找问题，每类都可能命中多次：
@@ -201,11 +205,14 @@ class Adversary:
 
     def review(self, question: str, reply: str,
                persona_block: str = "",
-               memory_block: str = "") -> Critique:
+               memory_block: str = "",
+               group_context: str = "") -> Critique:
         if not self.enabled:
             return Critique(verdict="pass", error="disabled")
         prompt = RUBRIC.format(question=question, reply=reply,
                                memory=memory_block or "（本轮无记忆条目）",
+                               group_context=(group_context
+                                              or "（本轮无群聊上下文）"),
                                persona=persona_block or "（无额外设定）")
         try:
             raw = self.call(prompt)

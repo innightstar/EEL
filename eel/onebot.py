@@ -28,6 +28,7 @@ HTTP 调接口发消息。所以「接入 QQ」= 「实现一个 OneBot 客户�
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 import time
@@ -37,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .allowlist import AllowList
+from .qqtext import is_no_reply
 
 PRIVATE = "private"
 GROUP = "group"
@@ -183,6 +185,7 @@ class Bot:
     media_dir: Path | None = None    # 图片/文件落到这里，agent 才能本地读取
     vision_config: Any = None         # 配了视觉端点就把图片转成描述
     gate: Any = None                  # 群聊门控：判断要不要回应
+    gate_log: Path | None = None       # 事后门控的判定记录（训练标签）
     ticker: Any = None                # 主动开口的调度器（默认无）
     seen: set[str] = field(default_factory=set)
     handled: int = 0
@@ -227,27 +230,11 @@ class Bot:
             # 有人说话 = 群里不安静，主动开口要等安静下来
             self.ticker.note_activity(f"group-{incoming.peer_id}")
 
-        # 群聊门控：先判断"要不要回"，再决定"要不要思考"。
-        # 放在媒体下载之前——不回的消息连图都不用下。
+        # 群聊：每条**通过准入**的消息都投给 Agent。
+        # 门控不再前置拦截——先拦的话 Agent 看不到被拦的消息，
+        # 既丢上下文，也永远学不会"什么时候不该说话"。
         if self.gate is not None and incoming.scope == "group":
-            # 上下文要记**所有**群消息：只记被跳过的，会让主动开口看到
-            # 一份只有闲聊、没有对话的残缺历史（实测缺陷）。
             self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
-            decision = self.gate.decide(incoming)
-            if decision.respond:
-                print(f"[门控] 参与 role={decision.role}"
-                      f" angle={decision.angle!r}"
-                      f" conf={decision.confidence:.2f}"
-                      f" trigger={decision.trigger}", flush=True)
-            else:
-                print(f"[门控] 不回 trigger={decision.trigger}"
-                      f" {decision.reason}", flush=True)
-            if not decision.respond:
-                self.skipped_texts.append(incoming.text)
-                return {"ok": True, "reply": "", "skipped": "no-reply",
-                        "gate": decision.to_dict()}
-            incoming.gate = decision.to_dict()
-            # 之前只有门控看得到历史，Agent 只拿到当前一条——所以它会接不上话茬
             incoming.context = self.gate.recent_context(limit=12)
 
         if self.media_dir is not None:
@@ -270,6 +257,38 @@ class Bot:
                   flush=True)
             traceback.print_exc()
             reply = "（内部错误，已记录）"
+
+        # 事后门控：Agent 先看到全部消息、先自己决定说不说；
+        # 门控再判一次并记成标签（Agent 的 [[不回]] 优先，不发送）
+        if self.gate is not None and incoming.scope == "group":
+            _text = str(reply or "").strip()
+            agent_skipped = is_no_reply(_text)
+            decision = self.gate.decide(incoming)
+            incoming.gate = decision.to_dict()
+            self._record_gate(incoming, _text, agent_skipped, decision)
+            if agent_skipped:
+                print(f"[门控] Agent 不接话（[[不回]]）"
+                      f" | 门控判断 respond={decision.respond} "
+                      f"role={decision.role}", flush=True)
+                self.skipped_texts.append(incoming.text)
+                return {"ok": True, "reply": "",
+                        "skipped": "no-reply",
+                        "agent_choice": "no-reply",
+                        "gate": decision.to_dict()}
+            if decision.respond:
+                print(f"[门控] 参与 role={decision.role}"
+                      f" angle={decision.angle!r}"
+                      f" conf={decision.confidence:.2f}"
+                      f" trigger={decision.trigger}", flush=True)
+            else:
+                print(f"[门控] 不回 trigger={decision.trigger}"
+                      f" {decision.reason}（Agent 已生成回复，被门控拦下）",
+                      flush=True)
+                self.skipped_texts.append(incoming.text)
+                return {"ok": True, "reply": "",
+                        "skipped": "no-reply",
+                        "agent_choice": "spoke",
+                        "gate": decision.to_dict()}
 
         # 发送策略
         if self.send_mode == "never":
@@ -308,6 +327,30 @@ class Bot:
             name = self.gate.bot_name or "助手"
             self.gate.remember(f"{name}：{str(reply)[:200]}")
         return {"ok": True, "reply": reply, "sent": sent}
+
+    def _record_gate(self, incoming: Incoming, reply: str,
+                     agent_skipped: bool, decision: Any) -> None:
+        """把"Agent 选择 + 门控判定"记下来，作为学习"何时说话"的标签。"""
+        target = getattr(self, "gate_log", None)
+        if target is None:
+            return
+        try:
+            path = Path(target)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "group": incoming.peer_id,
+                    "sender": incoming.sender_name,
+                    "text": (incoming.text or "")[:200],
+                    "agent_action": "no-reply" if agent_skipped else "spoke",
+                    "gate_respond": bool(decision.respond),
+                    "gate_role": decision.role,
+                    "gate_reason": str(decision.reason)[:120],
+                    "agent_reply": (reply or "")[:160],
+                }, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     def _cache_media(self, incoming: Incoming) -> None:
         """把图片等媒体下到本地，并在消息段里补 `local` 路径。

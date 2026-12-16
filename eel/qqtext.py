@@ -152,3 +152,12 @@ def for_agent(text) -> str:
         return text                       # 已经渲染过，别再套一层
     body = strip_cq(text) or "（对方发来了一条只有表情或图片的消息）"
     return f"{FRAME}\n\n[内容] {body}"
+
+
+
+def is_no_reply(text: str) -> bool:
+    """Agent 用 [[不回]] 标记表示"这轮不接话"。"""
+    import re
+
+    raw = str(text or "").strip()
+    return re.search(r"\[\[不回\]\]|\[不回\]|（不回）", raw) is not None
