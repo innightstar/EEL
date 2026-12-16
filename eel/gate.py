@@ -154,6 +154,12 @@ class Gate:
         if len(self.history) > 24:
             del self.history[:-24]
 
+    def recent_context(self, limit: int = 12,
+                       exclude_last: bool = True) -> list[str]:
+        """最近的群聊记录（默认不含刚收到的这条——它会单独出现在本轮消息里）。"""
+        lines = self.history[:-1] if exclude_last and self.history else self.history
+        return list(lines[-limit:])
+
     def _two_others_talking(self) -> bool:
         """最近两条是**两个不同的人**在互相接话吗？是就别插。
 

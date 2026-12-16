@@ -57,6 +57,8 @@ class Incoming:
     sender_name: str = ""
     segments: list[dict[str, Any]] = field(default_factory=list)
     gate: dict[str, Any] = field(default_factory=dict)
+    # 群聊最近几句（由桥从 Gate.history 取出）：门控看得到、会话 Agent 也要看得到
+    context: list[str] = field(default_factory=list)
 
     @property
     def is_self(self) -> bool:
@@ -245,6 +247,8 @@ class Bot:
                 return {"ok": True, "reply": "", "skipped": "no-reply",
                         "gate": decision.to_dict()}
             incoming.gate = decision.to_dict()
+            # 之前只有门控看得到历史，Agent 只拿到当前一条——所以它会接不上话茬
+            incoming.context = self.gate.recent_context(limit=12)
 
         if self.media_dir is not None:
             self._cache_media(incoming)
@@ -298,6 +302,11 @@ class Bot:
             self.errors.append(f"发送失败：{exc}")
             return {"ok": False, "error": str(exc), "reply": reply}
         self.handled += 1
+        if (self.gate is not None and incoming.scope == "group"
+                and sent):
+            # 自己说过的话也要进上下文，否则 Agent 不知道群里刚才发生过什么
+            name = self.gate.bot_name or "助手"
+            self.gate.remember(f"{name}：{str(reply)[:200]}")
         return {"ok": True, "reply": reply, "sent": sent}
 
     def _cache_media(self, incoming: Incoming) -> None:

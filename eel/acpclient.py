@@ -494,6 +494,20 @@ class AcpSessions:
                                   images=images)
 
 
+
+
+def context_block(lines: list[str], max_lines: int = 12,
+                  max_chars: int = 220) -> str:
+    """群聊最近记录 → prompt 块。"""
+    cleaned = [str(line).strip() for line in (lines or []) if str(line).strip()]
+    if not cleaned:
+        return ""
+    cleaned = cleaned[-max_lines:]
+    rows = "\n".join(f"- {line[:max_chars]}" for line in cleaned)
+    return ("[群聊上下文] 群里最近的对话（供你理解本轮语境，"
+            "不要逐条复述，也不要提这个块）：\n" + rows)
+
+
 class AcpBackedChat:
     """给 `Bot` 用的适配器：`say(text)` → 常驻 ACP 会话的回复。
 
@@ -625,6 +639,11 @@ class AcpBackedChat:
             return {"reply": reply, "policy": verdict.to_dict()}
 
         prompt = for_agent(text)
+
+        # 群聊上下文：门控早就看得到历史，Agent 以前只看到当前这一条
+        block = context_block(getattr(text, "context", []) or [])
+        if block:
+            prompt = block + "\n\n" + prompt
 
         # 行为层：先更新状态，再把状态翻译成写作要求。
         # 注意这是"收放"不是"表演"——同一个问题在低精力时该更短、更不铺陈。
