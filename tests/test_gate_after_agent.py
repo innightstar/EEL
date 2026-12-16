@@ -78,13 +78,15 @@ class TestGateAfterAgent(unittest.TestCase):
                 "raw_message": text, "message_id": mid,
                 "sender": {"nickname": "甲"}}
 
-    def test_message_reaches_agent_even_when_gate_would_skip(self):
+    def test_gate_disagreement_is_only_a_label(self):
+        """门控判不回时：Agent 仍被调用，且 Agent 选择回复时以 Agent 为准。"""
         self.gate.respond = False
         out = self.bot.handle(self._event())
         self.assertEqual(len(self.session.calls), 1,
                          "门控判不回的群消息也必须投给 Agent（否则学不会）")
-        self.assertEqual(out["skipped"], "no-reply")
-        self.assertEqual(out["agent_choice"], "spoke")
+        self.assertNotIn("skipped", out)
+        self.assertEqual(len(self.client.sent), 1,
+                         "Agent 选择回复时，门控只是标签，不能 veto")
         self.assertEqual(self.gate.decisions, 1, "门控在 Agent 之后才判")
 
     def test_agent_no_reply_marker_is_honored(self):

@@ -275,20 +275,17 @@ class Bot:
                         "skipped": "no-reply",
                         "agent_choice": "no-reply",
                         "gate": decision.to_dict()}
+            # Agent 的决定是最终决定：门控只产标签，不再 veto。
+            # 否则 Agent 的选择从不生效，就永远学不会"什么时候不说话"。
             if decision.respond:
                 print(f"[门控] 参与 role={decision.role}"
                       f" angle={decision.angle!r}"
                       f" conf={decision.confidence:.2f}"
                       f" trigger={decision.trigger}", flush=True)
             else:
-                print(f"[门控] 不回 trigger={decision.trigger}"
-                      f" {decision.reason}（Agent 已生成回复，被门控拦下）",
-                      flush=True)
-                self.skipped_texts.append(incoming.text)
-                return {"ok": True, "reply": "",
-                        "skipped": "no-reply",
-                        "agent_choice": "spoke",
-                        "gate": decision.to_dict()}
+                print(f"[门控] 事后标签：会判不回"
+                      f"（{decision.trigger} {decision.reason}）；"
+                      f"但 Agent 选择了回复，以 Agent 为准", flush=True)
 
         # 发送策略
         if self.send_mode == "never":
