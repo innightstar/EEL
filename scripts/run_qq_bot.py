@@ -497,7 +497,7 @@ def main() -> int:
             review_mod.ensure_schema(review_db)
 
         def review_db_touch(conn, memory_id: str) -> None:
-            from eel.db import touch
+            from eel.decay import touch
 
             try:
                 touch(conn, memory_id)
@@ -596,9 +596,12 @@ def main() -> int:
                                 import json as _json
 
                                 try:
-                                    memories.append(_json.loads(line))
+                                    row = _json.loads(line)
                                 except Exception:
                                     continue
+                                # 被覆盖的记录不该再当缺口/上下文
+                                if not row.get("superseded_by"):
+                                    memories.append(row)
                     topics = pick_topics(gaps, memories, limit=1,
                                          exclude=load_history())
                     if not topics:

@@ -78,6 +78,28 @@ class PromptResult:
                 "denied_permissions": self.denied_permissions}
 
 
+
+
+def _image_mime(data: bytes) -> str:
+    """按 magic bytes 判断图片类型。
+
+    之前按文件扩展名猜 mime，QQ 转存的文件出现过 `.png` 实际是 JPEG，
+    结果 ACP 拒绝："Declared image type does not match its bytes."
+    认不出来就返回空串——宁可不带图，也不要让整轮失败。
+    """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith(b"BM"):
+        return "image/bmp"
+    return ""
+
+
 def _warmth(text: str) -> float:
     from .behavior import decayed_warmth
 
@@ -295,11 +317,14 @@ class AcpServer:
         stop = ""
         blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
         for path in images or []:
-            data = Path(path).read_bytes()
-            mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg",
-                    "png": "image/png", "webp": "image/webp",
-                    "gif": "image/gif"}.get(Path(path).suffix.lstrip(".").lower(),
-                                            "image/png")
+            try:
+                data = Path(path).read_bytes()
+            except OSError:
+                continue
+            mime = _image_mime(data)
+            if not mime:
+                print(f"[图片] 无法识别格式，跳过：{path}", flush=True)
+                continue
             blocks.append({"type": "image", "mimeType": mime,
                            "data": base64.b64encode(data).decode()})
         sent = {"jsonrpc": "2.0", "id": self._bump(), "method": "session/prompt",

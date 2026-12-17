@@ -217,6 +217,12 @@ def pick_topics(gaps: list[str], memories: list[dict[str, Any]],
         if (confidence >= 0.5 or not key or norm in seen
                 or _norm_topic(key) in seen):
             continue
+        # 已被覆盖的记录不是"缺口"；自己探索产生的低置信记忆也不再喂回自己
+        # （之前这个循环让 Factur-X 之类的话题被反复研究了几百次）
+        if record.get("superseded_by"):
+            continue
+        if str(record.get("source") or "") == "explore":
+            continue
         seen.add(norm)
         seen.add(_norm_topic(key))
         topics.append(Topic(text=f"{key}：{value[:60]}",
@@ -384,6 +390,14 @@ def record_gap(reply: str, question: str,
     if not any(marker in (reply or "") for marker in markers):
         return False
     if len((question or "").strip()) < 4:
+        return False
+    # 关于在场的人的对话性"不知道"（"不知道他怎么了""没收到）不是知识缺口，
+    # 否则每个追问都会被当成待上网研究的缺口（实测污染过 gaps.jsonl）
+    import re as _re
+
+    if _re.search(r"不知道[他她你]|没收到", reply or ""):
+        return False
+    if _re.search(r"(你|他|她)怎么了", question or ""):
         return False
     try:
         target = Path(path)
