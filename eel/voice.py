@@ -157,9 +157,9 @@ class Speech:
                  num_threads: int = 4,
                  rvc_url: str | None = None,
                  rvc_pitch: int = 0,
-                 rvc_index_rate: float = 0.6,
-                 rvc_f0_method: str = "rmvpe",
-                 rvc_protect: float = 0.33,
+                 rvc_index_rate: float = 0.3,
+                 rvc_f0_method: str = "pm",
+                 rvc_protect: float = 0.2,
                  rvc_model_id: str = "woyanisha08-v2") -> None:
         self.model_dir = Path(model_dir or os.environ.get("EEL_VOICE_MODEL")
                               or MODEL_DIR)
@@ -171,7 +171,7 @@ class Speech:
                         else os.environ.get("EEL_RVC_URL", "")).strip().rstrip("/")
         self.rvc_pitch = int(rvc_pitch or 0)
         self.rvc_index_rate = float(rvc_index_rate)
-        self.rvc_f0_method = str(rvc_f0_method or "rmvpe")
+        self.rvc_f0_method = str(rvc_f0_method or "pm")
         self.rvc_protect = float(rvc_protect)
         self.rvc_model_id = str(rvc_model_id or "woyanisha08-v2")
         self.rvc_available = False
@@ -184,7 +184,9 @@ class Speech:
                       flush=True)
             print(f"[TTS] RVC 声线："
                   f"{'开' if self.rvc_available else '不可用（使用原声）'}"
-                  f"（{self.rvc_url}）", flush=True)
+                  f"（{self.rvc_url}；f0={self.rvc_f0_method}，"
+                  f"index={self.rvc_index_rate:g}，"
+                  f"protect={self.rvc_protect:g}）", flush=True)
         self._recognizer = None
         self._lock = threading.RLock()
         self._tts_lock = threading.Lock()

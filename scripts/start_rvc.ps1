@@ -40,9 +40,9 @@ $rvcArgs = @(
     "--sampling-rate", "40000",
     "--hop-size", "512",
     "--device", "cpu",
-    "--index-rate", "0.6",
-    "--f0-method", "rmvpe",
-    "--protect", "0.33",
+    "--index-rate", "0.3",
+    "--f0-method", "pm",
+    "--protect", "0.2",
     "--log-file", (Join-Path $root "runs\rvc\worker.log")
 )
 Start-Process -FilePath $rvcpy -ArgumentList $rvcArgs -WorkingDirectory $root `

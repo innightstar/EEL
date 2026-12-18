@@ -29,8 +29,8 @@ def health(base: str, timeout: float = 2.0) -> bool:
 
 
 def convert(base: str, input_path: str | Path, output_path: str | Path,
-            *, pitch: int = 0, index_rate: float = 0.6,
-            f0_method: str = "rmvpe", protect: float = 0.33,
+            *, pitch: int = 0, index_rate: float = 0.3,
+            f0_method: str = "pm", protect: float = 0.2,
             timeout: float = 180.0) -> Path:
     """请求 worker 变声；成功返回输出 WAV 路径，失败抛异常。"""
     source = Path(input_path).resolve()

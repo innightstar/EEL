@@ -236,11 +236,11 @@ def main() -> int:
                     help="RVC 变声 worker 地址；空=不用 RVC（保持源声）")
     ap.add_argument("--rvc-pitch", type=int, default=0,
                     help="RVC 变调半音数")
-    ap.add_argument("--rvc-index-rate", type=float, default=0.6,
+    ap.add_argument("--rvc-index-rate", type=float, default=0.3,
                     help="RVC index_rate（0-1）")
     ap.add_argument("--rvc-f0", choices=("rmvpe", "pm", "harvest", "dio"),
-                    default="rmvpe", help="RVC 音高提取算法")
-    ap.add_argument("--rvc-protect", type=float, default=0.33,
+                    default="pm", help="RVC 音高提取算法")
+    ap.add_argument("--rvc-protect", type=float, default=0.2,
                     help="RVC protect（0-0.5）")
     ap.add_argument("--mic", choices=("on", "off"), default="off",
                     help="本地麦克风语音对话（默认关；启动脚本会显式打开）")

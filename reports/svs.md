@@ -14,7 +14,7 @@
   （8 步时只回听出“你我”）。
 - 目前是**通用音色**：`--cli synth` 不传参考歌手，prompt 条件置零，
   还不是“鲸鱼娘”的音色。要变成她的声线，需要制作 `.sxssinger` 歌手参考，
-  这一步尚未做。
+  这一步尚未做；后续已用 RVC 把 SVS 输出换成沃雅妮莎，见文末。
 
 ## 试过的路线
 
@@ -93,6 +93,7 @@ $notes = '[{"pitch":60,"start":0,"duration":1,"lyric":"你"},{"pitch":62,"start"
 - 把通用音色的 `svs-sing-chinese-32.wav` 送过本地 RVC worker（woyanisha08），
   生成 [svs-woyanisha.wav](svs-woyanisha.wav)，已用 QQ 语音发给主人。
 - RVC 侧是通用后处理：只要给 worker 一个 WAV 就能变声；日常说话也走同一 worker，
-  见 [rvc.md](rvc.md)。
+  见 [rvc.md](rvc.md)。参数采样后默认用 `pm` 音高（`index_rate=0.3`、
+  `protect=0.2`），用户确认唱歌 PM 版没有电音。
 - **仍未做**：EEL 的“点歌/唱歌”在线入口（歌词→音符→SXSEditor→RVC→QQ/扬声器）。
   当前这步只替换了已有唱歌试听的声线。

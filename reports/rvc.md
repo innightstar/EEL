@@ -70,7 +70,8 @@ RVC 0.3.5 自带的 `rvc.modules.onnx.export.export_onnx` 直接导出的 attent
 ## worker 与集成
 
 - `scripts/rvc_server.py`：常驻 HTTP worker，加载
-  `woyanisha08_fixed.onnx`、index、ContentVec、RMVPE，默认 `device=cpu`；
+  `woyanisha08_fixed.onnx`、index、ContentVec、音高提取资源（默认 PM；
+  RMVPE 仍可选），默认 `device=cpu`；
   提供 `GET /health` 和 `POST /convert`（传源路径、输出路径，worker 写 WAV）；
   所有转换串行。
 - `scripts/start_rvc.ps1`：幂等启动，最多等 60 秒健康；日志
@@ -85,11 +86,11 @@ RVC 0.3.5 自带的 `rvc.modules.onnx.export.export_onnx` 直接导出的 attent
     明确打印 `[TTS] RVC 转换失败，回退原声` 并返回源音频，不阻断回复。
 - `scripts/run_qq_bot.py`：新增
   `--rvc-url`（默认 `http://127.0.0.1:5057`）、`--rvc-pitch`（0）、
-  `--rvc-index-rate`（0.6）、`--rvc-f0`（rmvpe）、`--rvc-protect`（0.33）。
+  `--rvc-index-rate`（0.3）、`--rvc-f0`（pm）、`--rvc-protect`（0.2）。
   `--rvc-url ""` 可关掉变声。
 - 启动日志：
   ```
-  [TTS] RVC 声线：开（http://127.0.0.1:5057）
+  [TTS] RVC 声线：开（http://127.0.0.1:5057；f0=pm，index=0.3，protect=0.2）
   ```
 - 实机速度：4 秒左右源音频转换约 4 秒；6 秒 SVS 样音首次转换约 6.5 秒
   （worker 初始化约 1.2 秒）。CPU 推理，没装 DirectML 版 onnxruntime。
@@ -102,9 +103,37 @@ RVC 0.3.5 自带的 `rvc.modules.onnx.export.export_onnx` 直接导出的 attent
    `svs-woyanisha.wav`；另存 `reports/`。
 3. bot 重启后启动日志出现 RVC 开；扬声器播测试语音，麦克风抓到「听得到」，
    门禁通过 → Agent 回复「听得到。」→ worker 日志出现对应转换，无回退。
-4. 新增 `tests/test_rvc.py` 5 个：健康检查、转换成功、HTTP 错误详情、
-   Speech 使用并缓存 RVC、失败回退源音频。
-5. 全量测试 **1457 tests OK**（RVC 集成后）。
+4. 新增 `tests/test_rvc.py` 6 个：健康检查、转换成功、HTTP 错误详情、
+   Speech 使用并缓存 RVC、失败回退源音频、默认参数锁为 PM。
+5. 全量测试 **1458 tests OK**（PM 默认参数后）。
+
+## 参数采样：用户选定 PM 固定音高（2026-12-19 04:00）
+
+用户反馈 rmvpe 默认版“声音不太拟合，中间有电音”。于是用直接调用 RVC
+引擎的方式做了一轮参数采样（同一句说话 + 同一段 SVS 唱歌，各自带原声对照），
+两条带报读标签的合并采样已发 QQ：
+
+| 采样标签 | index_rate | protect | pitch | f0 |
+|---|---|---|---|---|
+| 当前 | 0.6 | 0.33 | 0 | rmvpe |
+| 少索引、多保护 | 0.2 | 0.15 | 0 | rmvpe |
+| 高索引、更像 | 0.9 | 0.3 | 0 | rmvpe |
+| 降/升 2 个半音 | 0.3 | 0.2 | -2 / +2 | rmvpe |
+| **PM 固定音高** | **0.3** | **0.2** | **0** | **pm** |
+| 晓伊源声（仅说话） | 0.6 | 0.33 | 0 | rmvpe |
+
+用户选择：说话和唱歌都用 **PM 固定音高** 那版，没有电音。注意这一版同时
+降低了 index_rate（0.6→0.3）和 protect（0.33→0.2），因此最终默认是
+**f0=pm、index_rate=0.3、protect=0.2、pitch=0** 这一整组，而不是只改 f0。
+rmvpe 仍通过 `--rvc-f0 rmvpe` 可选；如果之后更在意音色贴近度，可保持 pm
+单独把 index_rate 试回 0.6/0.9。
+
+- 波形检查：原样音无削波、静音段无底噪；因此电音更像是 RVC 音高提取/检索
+  带来的伪影。换成 PM 这一组后用户在试听里确认消失。
+- 选中的两个 PM 版本已替换到 `reports/tts-woyanisha.wav`、
+  `reports/svs-woyanisha.wav`；原始采样和参数表在 `D:\EEL-RVC\sampling`。
+- 说话 PM 版回听 ASR 仍是「在吗听得到吗听到就回我一句」；唱歌原音 SVS 本身
+  也有合成感，RVC 只能换音色，不能把 SVS 的合成痕迹完全变成真人。
 
 ## 已知限制
 

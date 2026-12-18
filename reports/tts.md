@@ -98,4 +98,6 @@ python -m pip install -i https://mirrors.aliyun.com/pypi/simple edge-tts
   日志会明确打印 `[TTS] RVC 转换失败，回退原声`。
 - 新增启动/配置参数和独立运行时，详见 [rvc.md](rvc.md)；新增试听
   [tts-woyanisha.wav](tts-woyanisha.wav)。
+- 参数采样后，当前默认：`f0=pm`（PM 固定音高）、`index_rate=0.3`、
+  `protect=0.2`；rmvpe 版在用户试听中有电音，已换掉。
 - 全量测试已包含新的 RVC 客户端/Speech 回退用例。

@@ -89,6 +89,12 @@ class RvcStubServer(unittest.TestCase):
         self.assertEqual(self.httpd.calls[0]["input_path"], str(source.resolve()))
         self.assertEqual(self.httpd.calls[0]["output_path"], str(target.resolve()))
 
+    def test_speech_defaults_prefer_pm(self):
+        speech = Speech()
+        self.assertEqual(speech.rvc_f0_method, "pm")
+        self.assertEqual(speech.rvc_index_rate, 0.3)
+        self.assertEqual(speech.rvc_protect, 0.2)
+
     def test_convert_http_error_mentions_detail(self):
         source = self.tmp / "in.mp3"
         source.write_bytes(b"x" * 2000)
