@@ -79,6 +79,7 @@ from eel.initiative_loop import Ticker  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.vision import VisionConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
+from eel.inbox_wal import InboxWAL  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
 
 
@@ -675,10 +676,12 @@ def main() -> int:
 
         KeepAwake().start()
 
+    wal = InboxWAL(data_dir / "inbox-wal.jsonl")
     bot = Bot(client, session_factory, allowlist=allow, gate=gate,
               gate_log=(data_dir / "group-decisions.jsonl"
                         if args.group_gate != "off" else None),
               ticker=ticker,
+              wal=wal,
               notify_denied=args.notify_denied,
               send_mode="never" if args.dry_run else args.send,
               media_dir=data_dir / "media",
@@ -693,6 +696,28 @@ def main() -> int:
         bot.client.send = lambda inc, text: {"dry": True, "would_send": text[:20]}
         print("⚠ dry-run：只处理不发送——用于确认第二条回复是谁发的")
     print(f"数据目录：{data_dir}")
+
+    # NapCat→Agent 的容灾恢复：重启后先把上次没处理完的消息重放
+    _pending = wal.pending()
+    if _pending:
+        print(f"[WAL] 重启恢复：{len(_pending)} 条未落盘消息", flush=True)
+        for _item in _pending:
+            _event = _item.get("event")
+            if not isinstance(_event, dict):
+                wal.ack(str(_item.get("id")))
+                continue
+            try:
+                _res = bot.handle(_event, replay=True)
+                print(f"[WAL] 重放 {_item.get('id')} → "
+                      f"ok={_res.get('ok')} skipped={_res.get('skipped', '-')}",
+                      flush=True)
+            except Exception as _exc:
+                bot.errors.append(f"WAL 重放失败：{_exc}")
+                print(f"[WAL] 重放失败 {_item.get('id')}："
+                      f"{type(_exc).__name__}: {_exc}", flush=True)
+    else:
+        print("[WAL] 无未落盘消息", flush=True)
+
     # 退出时把内存里的状态落盘：上下文写穿已经在 Gate 里，这里兜底
     import atexit
     import signal as _signal

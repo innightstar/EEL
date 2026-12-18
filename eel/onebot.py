@@ -187,6 +187,7 @@ class Bot:
     gate: Any = None                  # 群聊门控：判断要不要回应
     gate_log: Path | None = None       # 事后门控的判定记录（训练标签）
     ticker: Any = None                # 主动开口的调度器（默认无）
+    wal: Any = None                    # NapCat→Agent 的增量灾备（未完成消息）
     seen: set[str] = field(default_factory=set)
     handled: int = 0
     skipped: int = 0
@@ -196,7 +197,34 @@ class Bot:
     errors: list[str] = field(default_factory=list)
     skipped_texts: list[str] = field(default_factory=list)
 
-    def handle(self, event: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _wal_key(event: dict[str, Any]) -> str:
+        if event.get("post_type") != "message":
+            return ""
+        kind = event.get("message_type") or ""
+        peer = event.get("group_id") if kind == "group" else event.get("user_id")
+        mid = event.get("message_id")
+        if not kind or peer is None or mid is None:
+            return ""
+        return f"{kind}:{peer}:{mid}"
+
+    def handle(self, event: dict[str, Any], *, replay: bool = False) -> dict[str, Any]:
+        """入口：先落一份未完成备份，Agent 记忆落盘后再清掉。"""
+        journal = (self.wal is not None and not replay
+                   and event.get("post_type") == "message"
+                   and str(event.get("user_id")) != str(event.get("self_id")))
+        key = self._wal_key(event) if (journal or replay) else ""
+        if journal and key:
+            self.wal.append(key, event)
+        result = self._handle(event)
+        if (journal or replay) and self.wal is not None and key:
+            reply = str(result.get("reply", ""))
+            # 只有真正处理完才算落盘：失败/内部错误保留备份，留待重启重试
+            if result.get("ok") and "内部错误" not in reply:
+                self.wal.ack(key)
+        return result
+
+    def _handle(self, event: dict[str, Any]) -> dict[str, Any]:
         incoming = parse_event(event)
         if incoming is None:
             self.skipped += 1
