@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 from .allowlist import AllowList
 from .qqtext import is_no_reply
+from .song import song_for_request
 
 PRIVATE = "private"
 GROUP = "group"
@@ -341,6 +342,35 @@ class Bot:
             print("[门控] Agent 不接话（[[不回]]）", flush=True)
             return {"ok": True, "reply": "", "skipped": "no-reply",
                     "agent_choice": "no-reply"}
+
+        # 唱歌：识别到明确点歌请求就发预置歌曲。纯语音输入只发歌，不再重复念一遍
+        # Agent 的文字；文字输入则让 Agent 的文字回复照常走 quick-reply，另外发歌。
+        song = song_for_request(incoming.text)
+        if song is not None:
+            try:
+                sent = self.client.send_segments(
+                    incoming,
+                    [{"type": "record", "data": {"file": str(song)}}])
+            except Exception as exc:
+                sent = None
+                self.errors.append(f"唱歌发送失败：{exc}")
+                print(f"[唱歌] 发送失败：{type(exc).__name__}: {exc}",
+                      flush=True)
+            if sent:
+                self.sent_calls += 1
+                self.handled += 1
+                if self.gate is not None and incoming.scope == "group":
+                    name = self.gate.bot_name or "助手"
+                    self.gate.remember(f"{name}：[唱歌] {song.name}")
+                print(f"[发送] 唱歌 #{self.sent_calls} {incoming.scope} "
+                      f"{incoming.peer_id} file={song.name} "
+                      f"mid={incoming.message_id}", flush=True)
+                if incoming.voice_only:
+                    result = {"ok": True, "skipped": "song-reply",
+                              "voice": True, "song": True, "sent": sent}
+                    if policy_info:
+                        result["policy"] = policy_info
+                    return result
 
         # 语音回复：收到纯语音时合成语音，直接走 OneBot 发送，
         # 并在 HTTP 响应里**不给 reply**，避免 NapCat quick-reply 再发一条文本。

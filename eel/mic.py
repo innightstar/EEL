@@ -224,31 +224,42 @@ class MicListener(threading.Thread):
                     self.log("[麦克风] 门禁：不回")
                     return
             try:
-                reply = self.respond(text)
+                raw = self.respond(text)
             except Exception as exc:
                 self.log(f"[麦克风] Agent 异常：{type(exc).__name__}: {exc}")
                 return
+            song = getattr(raw, "song", None)
+            reply = getattr(raw, "text", raw)
             reply = str(reply or "").strip()
-            if not reply or is_no_reply(reply):
+            if (not reply or is_no_reply(reply)) and not song:
                 self.log("[麦克风] 不回复")
                 return
-            spoken = tts_text(reply, self.tts_max_chars)
-            if not spoken:
-                self.log(f"[麦克风] 回复过长/不可朗读，跳过语音"
-                         f"（{len(reply)} 字）：{reply[:80]}")
-                return
-            wav = self.speech.synthesize(spoken, out_dir=self.out_dir,
-                                         max_chars=self.tts_max_chars)
-            self.log(f"[麦克风] 回复：{reply[:160]}")
-            try:
-                play_audio(wav)
-            except Exception as exc:
-                self.log(f"[麦克风] 播放失败，回退 SAPI："
-                         f"{type(exc).__name__}: {exc}")
-                wav = self.speech.synthesize(
-                    spoken, out_dir=self.out_dir,
-                    max_chars=self.tts_max_chars, engine="sapi")
-                play_audio(wav)
+            if reply and not is_no_reply(reply):
+                spoken = tts_text(reply, self.tts_max_chars)
+                if spoken:
+                    wav = self.speech.synthesize(
+                        spoken, out_dir=self.out_dir,
+                        max_chars=self.tts_max_chars)
+                    self.log(f"[麦克风] 回复：{reply[:160]}")
+                    try:
+                        play_audio(wav)
+                    except Exception as exc:
+                        self.log(f"[麦克风] 播放失败，回退 SAPI："
+                                 f"{type(exc).__name__}: {exc}")
+                        wav = self.speech.synthesize(
+                            spoken, out_dir=self.out_dir,
+                            max_chars=self.tts_max_chars, engine="sapi")
+                        play_audio(wav)
+                else:
+                    self.log(f"[麦克风] 回复过长/不可朗读，跳过语音"
+                             f"（{len(reply)} 字）：{reply[:80]}")
+            if song:
+                self.log(f"[麦克风] 唱歌：{Path(song).name}")
+                try:
+                    play_audio(song)
+                except Exception as exc:
+                    self.log(f"[麦克风] 唱歌播放失败："
+                             f"{type(exc).__name__}: {exc}")
         except Exception as exc:
             self.log(f"[麦克风] 处理失败：{type(exc).__name__}: {exc}")
         finally:

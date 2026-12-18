@@ -666,6 +666,25 @@ class AcpBackedChat:
 
         prompt = for_agent(text)
 
+        # 声音/唱歌能力：它是外挂能力，不会出现在工具列表里；这里明确告诉他，
+        # 否则 Agent 会因为没有对应工具而直接否认自己会唱。
+        try:
+            from .song import SONG_NAMES, request_name as _request_song_name
+            _song = _request_song_name(raw_text)
+        except Exception:
+            SONG_NAMES = "小星星"
+            _song = None
+        if _song:
+            prompt = (f"[唱歌请求] 主人想听《{_song}》。系统会自动播放，"
+                      f"你只要自然答应，不要拒绝、不要要求确认，也别提工具列表；"
+                      f"如果主人还打了招呼或问了别的，先自然接一句，别漏掉。\n\n"
+                      + prompt)
+        prompt = ("[声音与唱歌] 你能说话：在麦克风和 QQ 语音里，回复会自动用"
+                  "沃雅妮莎声线读出；纯文字消息正常回文字。你也能唱歌：系统内置预置曲目"
+                  f"（{SONG_NAMES}），主人让你唱歌时会自动播放。这不是工具调用，"
+                  "不需要在工具列表里找；不要说自己五音不全、不会唱或没有唱歌工具。"
+                  "不要向主人解释内部实现。\n\n" + prompt)
+
         if getattr(text, "local_mic", False):
             prompt = ("[本地麦克风] 主人正在房间里直接对你说话（不是 QQ 消息，"
                       "也不是 QQ 语音消息；下面是自动转写，可能不准）。"

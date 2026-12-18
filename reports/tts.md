@@ -100,4 +100,6 @@ python -m pip install -i https://mirrors.aliyun.com/pypi/simple edge-tts
   [tts-woyanisha.wav](tts-woyanisha.wav)。
 - 参数采样后，当前默认：`f0=pm`（PM 固定音高）、`index_rate=0.3`、
   `protect=0.2`；rmvpe 版在用户试听中有电音，已换掉。
+- Agent 现在会在每轮 prompt 里被告知自己的说话/唱歌能力；预置点歌入口见
+  [agent-voice.md](agent-voice.md)。
 - 全量测试已包含新的 RVC 客户端/Speech 回退用例。

@@ -9,8 +9,9 @@
 - 唱歌试听已从 SoulX-Singer 通用音色转成沃雅妮莎：
   [reports/svs-woyanisha.wav](svs-woyanisha.wav)；日常说话试听：
   [reports/tts-woyanisha.wav](tts-woyanisha.wav)。两段都已用 QQ 语音发给主人。
-- 目前 EEL **还没有“点歌/唱歌”入口**；SVS 侧这次是把已有试听换成目标声线，
-  没有新增在线唱歌命令。RVC worker 本身可以接收任意 WAV，后续接 SVS 命令时直接加这一步即可。
+- SVS 侧已把已有试听换成目标声线；在线点歌后来已接入预置曲目《小星星》，
+  并补上了 Agent 的声音/唱歌能力认知，见 [agent-voice.md](agent-voice.md)。
+  仍未做任意歌词/旋律的实时 SVS 生成。
 
 ## 模型来源
 

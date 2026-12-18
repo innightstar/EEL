@@ -79,6 +79,7 @@ from eel.initiative_loop import Ticker  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
 from eel.vision import VisionConfig  # noqa: E402
 from eel.onebot import Bot, OneBotClient, serve_http  # noqa: E402
+from eel.song import SongReply, song_for_request  # noqa: E402
 from eel.inbox_wal import InboxWAL  # noqa: E402
 from eel.workspace import Workspace  # noqa: E402
 
@@ -819,6 +820,9 @@ def main() -> int:
                         and not is_no_reply(reply)):
                     mic_gate.remember(
                         f"{args.gate_name}：{str(reply)[:200]}")
+                song = song_for_request(text)
+                if song is not None:
+                    return SongReply(text=str(reply or ""), song=song)
                 return reply
 
             mic_listener = MicListener(

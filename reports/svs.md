@@ -95,5 +95,6 @@ $notes = '[{"pitch":60,"start":0,"duration":1,"lyric":"你"},{"pitch":62,"start"
 - RVC 侧是通用后处理：只要给 worker 一个 WAV 就能变声；日常说话也走同一 worker，
   见 [rvc.md](rvc.md)。参数采样后默认用 `pm` 音高（`index_rate=0.3`、
   `protect=0.2`），用户确认唱歌 PM 版没有电音。
-- **仍未做**：EEL 的“点歌/唱歌”在线入口（歌词→音符→SXSEditor→RVC→QQ/扬声器）。
-  当前这步只替换了已有唱歌试听的声线。
+- **在线点歌**：现已接入预置曲目《小星星》的在线入口（点歌 → 预置 SVS+RVC
+  歌曲 → 麦克风/QQ 播放），见 [agent-voice.md](agent-voice.md)。
+  **仍未做**：任意歌词/旋律的实时 SVS 生成；歌曲是离线预生成的片段。
