@@ -22,13 +22,8 @@ try:
 except Exception:  # pragma: no cover
     pyaudio = None
 
-try:
-    import winsound  # type: ignore
-except Exception:  # pragma: no cover
-    winsound = None
-
 from .qqtext import is_no_reply  # noqa: E402
-from .voice import tts_text  # noqa: E402
+from .voice import play_audio, tts_text  # noqa: E402
 
 SAMPLE_RATE = 16000
 FRAME_MS = 30
@@ -233,11 +228,15 @@ class MicListener(threading.Thread):
             wav = self.speech.synthesize(spoken, out_dir=self.out_dir,
                                          max_chars=self.tts_max_chars)
             self.log(f"[麦克风] 回复：{reply[:160]}")
-            if winsound is None:
-                self.log("[麦克风] winsound 不可用，无法外放")
-                return
-            winsound.PlaySound(str(wav),
-                               winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+            try:
+                play_audio(wav)
+            except Exception as exc:
+                self.log(f"[麦克风] 播放失败，回退 SAPI："
+                         f"{type(exc).__name__}: {exc}")
+                wav = self.speech.synthesize(
+                    spoken, out_dir=self.out_dir,
+                    max_chars=self.tts_max_chars, engine="sapi")
+                play_audio(wav)
         except Exception as exc:
             self.log(f"[麦克风] 处理失败：{type(exc).__name__}: {exc}")
         finally:

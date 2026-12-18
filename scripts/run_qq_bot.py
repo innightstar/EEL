@@ -224,6 +224,14 @@ def main() -> int:
                     help="语音：入站转写（sherpa-onnx）+ 出站合成（Windows SAPI）")
     ap.add_argument("--voice-reply", choices=("on", "off"), default="on",
                     help="收到纯语音时用语音回复（太长/失败回退文本）")
+    ap.add_argument("--tts-engine", choices=("auto", "edge", "sapi"),
+                    default="auto",
+                    help="TTS：auto=Edge 神经语音，失败回退 SAPI；"
+                         "edge=只用 Edge；sapi=只用 SAPI")
+    ap.add_argument("--tts-voice", default="zh-CN-XiaoxiaoNeural",
+                    help="Edge 中文音色（Xiaoxiao/Xiaoyi/Yunxi/Yunjian…）")
+    ap.add_argument("--sapi-voice", default="Microsoft Huihui Desktop",
+                    help="SAPI 回退音色")
     ap.add_argument("--mic", choices=("on", "off"), default="off",
                     help="本地麦克风语音对话（默认关；启动脚本会显式打开）")
     ap.add_argument("--mic-device", default="Insta360",
@@ -690,10 +698,12 @@ def main() -> int:
     speech = None
     if args.voice == "on":
         from eel.voice import Speech
-        speech = Speech()
+        speech = Speech(tts_voice=args.tts_voice,
+                        sapi_voice=args.sapi_voice,
+                        tts_engine=args.tts_engine)
         print("语音：开（入站转写"
               + (" + 纯语音回复" if args.voice_reply == "on" else "；只转写不回语音")
-              + "）", flush=True)
+              + f"；TTS {args.tts_engine} / {args.tts_voice}）", flush=True)
         if not speech.model_available:
             print(f"⚠ 找不到 ASR 模型：{speech.model_dir}"
                   "（可运行 python scripts/fetch_voice.py --model 下载）",

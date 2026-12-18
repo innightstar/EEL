@@ -1,5 +1,8 @@
 # 接入语音：入站转写 + 语音回复
 
+> **12-19 更新**：TTS 已从 Windows SAPI 换成 edge-tts 神经语音（默认 `zh-CN-XiaoxiaoNeural`，失败回退 SAPI）。本文的 SAPI 描述是历史实现，音色部分见 [tts.md](tts.md)。
+
+
 ## 能力
 
 | 方向 | 做法 |

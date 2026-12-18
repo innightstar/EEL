@@ -15,6 +15,9 @@
     python -m pip install --no-deps \
         runs/wheels/PyAudio-0.2.14-cp312-cp312-win_amd64.whl
 
+神经 TTS（可选；默认 edge-tts，失败回退 SAPI）：
+    python -m pip install -i https://mirrors.aliyun.com/pypi/simple edge-tts
+
 文件：
     runs/wheels/sherpa_onnx-2.0.4-cp312-cp312-win_amd64.whl
     runs/wheels/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2

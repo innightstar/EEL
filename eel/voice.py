@@ -2,8 +2,10 @@
 
 - 入站：NapCat 的 `get_record` 把 QQ 语音（silk）转成 wav，
   本机 sherpa-onnx 的 FireRed ASR2 CTC int8 模型转写为文字。
-- 出站：Windows SAPI（zh-CN Microsoft Huihui）合成 wav，
-  经 NapCat 的 record 消息段发送（NapCat 负责转 silk）。
+- 出站：默认 edge-tts 神经中文语音（zh-CN-XiaoxiaoNeural）合成 mp3；
+  离线/失败回退 Windows SAPI（Microsoft Huihui）wav。
+  经 NapCat 的 record 消息段发送（NapCat 负责转 silk）；
+  本地播放 wav 用 winsound、mp3 用 Windows MCI。
 
 模型/运行时通过 scripts/fetch_voice.py 下载，均不进 git。
 """
@@ -22,12 +24,19 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    import winsound  # type: ignore
+except Exception:  # pragma: no cover
+    winsound = None
+
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = (ROOT / "models" /
              "sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25")
 TTS_SCRIPT = ROOT / "scripts" / "sapi_tts.ps1"
-DEFAULT_TTS_VOICE = "Microsoft Huihui Desktop"
+DEFAULT_TTS_VOICE = "zh-CN-XiaoxiaoNeural"
+DEFAULT_SAPI_VOICE = "Microsoft Huihui Desktop"
 MAX_TTS_CHARS = 160
+EDGE_TIMEOUT_S = 15.0
 
 
 def _ort_dll_dir() -> Path | None:
@@ -107,15 +116,49 @@ def clean_transcript(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def play_audio(path: str | Path) -> None:
+    """本地播放 wav（winsound）或 mp3（MCI）；阻塞到播完。"""
+    path = Path(path)
+    if path.suffix.lower() == ".wav" and winsound is not None:
+        winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+        return
+    if os.name != "nt":
+        raise RuntimeError("本地播放目前只支持 Windows")
+    import ctypes
+    import uuid
+
+    mci = ctypes.windll.winmm.mciSendStringW
+    buf = ctypes.create_unicode_buffer(512)
+    alias = "eeltts" + uuid.uuid4().hex[:8]
+    device = "waveaudio" if path.suffix.lower() == ".wav" else "mpegvideo"
+
+    def send(cmd: str) -> None:
+        rc = mci(cmd, buf, 511, 0)
+        if rc != 0:
+            err = ctypes.create_unicode_buffer(512)
+            ctypes.windll.winmm.mciGetErrorStringW(rc, err, 511)
+            raise RuntimeError(f"MCI 播放失败：{err.value or rc}")
+
+    try:
+        send(f'open "{path}" type {device} alias {alias}')
+        send(f"play {alias} wait")
+    finally:
+        mci(f"close {alias}", buf, 511, 0)
+
+
 class Speech:
-    """本地语音引擎：懒加载 ASR 模型；TTS 调 PowerShell/SAPI。"""
+    """ASR（sherpa-onnx）+ TTS（edge-tts 神经语音，回退 SAPI）。"""
 
     def __init__(self, model_dir: str | Path | None = None,
                  tts_voice: str = DEFAULT_TTS_VOICE,
+                 sapi_voice: str = DEFAULT_SAPI_VOICE,
+                 tts_engine: str = "auto",
                  num_threads: int = 4) -> None:
         self.model_dir = Path(model_dir or os.environ.get("EEL_VOICE_MODEL")
                               or MODEL_DIR)
         self.tts_voice = tts_voice or DEFAULT_TTS_VOICE
+        self.sapi_voice = sapi_voice or DEFAULT_SAPI_VOICE
+        self.tts_engine = (tts_engine or "auto").lower()
         self.num_threads = num_threads
         self._recognizer = None
         self._lock = threading.RLock()
@@ -163,27 +206,75 @@ class Speech:
             return clean_transcript(str(getattr(stream.result, "text", "") or ""))
 
     def synthesize(self, text: str, out_dir: str | Path | None = None,
-                   max_chars: int = MAX_TTS_CHARS) -> Path:
+                   max_chars: int = MAX_TTS_CHARS,
+                   engine: str | None = None) -> Path:
         spoken = tts_text(text, max_chars)
         if not spoken:
             raise ValueError("没有可朗读的文本（或超过长度限制）")
         out = Path(out_dir) if out_dir else Path(tempfile.gettempdir()) / "eel-tts"
         out.mkdir(parents=True, exist_ok=True)
+        mode = (engine or self.tts_engine or "auto").lower()
+        if mode not in ("auto", "edge", "sapi"):
+            mode = "auto"
+        if mode in ("auto", "edge"):
+            try:
+                return self._synthesize_edge(spoken, out)
+            except Exception as exc:
+                if mode == "edge":
+                    raise
+                print(f"[TTS] edge 合成失败，回退 SAPI："
+                      f"{type(exc).__name__}: {exc}", flush=True)
+        return self._synthesize_sapi(spoken, out)
+
+    def _synthesize_edge(self, spoken: str, out: Path) -> Path:
+        try:
+            import asyncio
+
+            import edge_tts
+        except Exception as exc:
+            raise RuntimeError(f"edge-tts 不可用：{exc}") from exc
         key = hashlib.sha1(
-            (self.tts_voice + "\n" + spoken).encode("utf-8")).hexdigest()[:16]
-        wav = out / f"tts-{key}.wav"
+            f"edge\n{self.tts_voice}\n{spoken}".encode("utf-8")).hexdigest()[:16]
+        target = out / f"tts-{key}.mp3"
+        if target.exists() and target.stat().st_size > 1000:
+            return target
+        tmp = out / f"tts-{key}.part.mp3"
+
+        async def _run() -> None:
+            comm = edge_tts.Communicate(spoken, self.tts_voice)
+            await asyncio.wait_for(comm.save(str(tmp)), timeout=EDGE_TIMEOUT_S)
+
+        with self._tts_lock:
+            if target.exists() and target.stat().st_size > 1000:
+                return target
+            try:
+                asyncio.run(_run())
+                if not tmp.exists() or tmp.stat().st_size < 1000:
+                    raise RuntimeError("edge-tts 没有生成音频")
+                os.replace(tmp, target)
+            finally:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        return target
+
+    def _synthesize_sapi(self, spoken: str, out: Path) -> Path:
+        key = hashlib.sha1(
+            f"sapi\n{self.sapi_voice}\n{spoken}".encode("utf-8")).hexdigest()[:16]
+        wav = out / f"tts-sapi-{key}.wav"
         if wav.exists() and wav.stat().st_size > 1000:
             return wav
         with self._tts_lock:
             if wav.exists() and wav.stat().st_size > 1000:
                 return wav
-            txt = out / f"tts-{key}.txt"
+            txt = out / f"tts-sapi-{key}.txt"
             txt.write_text(spoken, encoding="utf-8-sig")
             cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                    "-File", str(TTS_SCRIPT),
                    "-TextFile", str(txt), "-OutFile", str(wav)]
-            if self.tts_voice:
-                cmd += ["-Voice", self.tts_voice]
+            if self.sapi_voice:
+                cmd += ["-Voice", self.sapi_voice]
             try:
                 proc = subprocess.run(
                     cmd, capture_output=True, text=True, timeout=90,
@@ -195,7 +286,7 @@ class Speech:
                     pass
             if proc.returncode != 0 or not wav.exists() or wav.stat().st_size < 1000:
                 raise RuntimeError(
-                    f"TTS 失败：{proc.stderr.strip()[-200:] or proc.stdout.strip()[-200:]}")
+                    f"SAPI 失败：{proc.stderr.strip()[-200:] or proc.stdout.strip()[-200:]}")
             return wav
 
 
@@ -210,7 +301,9 @@ def _self_test() -> int:  # pragma: no cover - 手动检查用
     else:
         wav = engine.synthesize("你好，我是鲸鱼娘。")
         print("tts:", wav, wav.stat().st_size)
-        print("asr:", engine.transcribe(wav))
+        sapi = engine.synthesize("你好，我是鲸鱼娘。", engine="sapi")
+        print("tts(sapi):", sapi, sapi.stat().st_size)
+        print("asr(sapi wav):", engine.transcribe(sapi))
     return 0
 
 
