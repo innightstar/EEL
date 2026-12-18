@@ -705,6 +705,14 @@ def main() -> int:
                 behaviour._save()
         except Exception as exc:
             print(f"[退出] 落盘异常：{exc}", flush=True)
+        # 让 DSH 把 ACP 会话刷到磁盘再退出（上下文不只是 gate.history）
+        try:
+            _server = getattr(sessions, "server", None)
+            if _server is not None:
+                _server.close()
+                print("[退出] ACP 会话已关闭", flush=True)
+        except Exception as exc:
+            print(f"[退出] 关闭 ACP 会话异常：{exc}", flush=True)
 
     atexit.register(_flush_state)
     for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
