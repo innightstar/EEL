@@ -37,6 +37,45 @@ class FakePA:
         return (rate, input_device, input_channels) in self.supported
 
 
+class FakeSpeech:
+    def __init__(self, text):
+        self.text = text
+
+    def transcribe_samples(self, samples):
+        return self.text
+
+
+class TestMicAdmit(unittest.TestCase):
+    def test_denied_transcript_never_reaches_agent(self):
+        called = []
+        listener = mic.MicListener(
+            speech=FakeSpeech("在吗"), respond=lambda t: called.append(t) or "",
+            admit=lambda text: False, log=lambda line: None)
+        listener._process(None)
+        self.assertEqual(called, [])
+
+    def test_allowed_transcript_reaches_agent(self):
+        called = []
+        listener = mic.MicListener(
+            speech=FakeSpeech("鲸鱼娘，在吗"),
+            respond=lambda t: called.append(t) or "[[不回]]",
+            admit=lambda text: True, log=lambda line: None)
+        listener._process(None)
+        self.assertEqual(called, ["鲸鱼娘，在吗"])
+
+    def test_admit_exception_fails_closed(self):
+        called = []
+
+        def boom(text):
+            raise RuntimeError("gate down")
+
+        listener = mic.MicListener(
+            speech=FakeSpeech("在吗"), respond=lambda t: called.append(t) or "",
+            admit=boom, log=lambda line: None)
+        listener._process(None)
+        self.assertEqual(called, [])
+
+
 @unittest.skipIf(mic.pyaudio is None, "pyaudio 未安装")
 class TestMicDeviceSelection(unittest.TestCase):
     def test_picks_insta_mme(self):

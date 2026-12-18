@@ -73,7 +73,7 @@ from eel.selfstory import StoryStore, update as story_update  # noqa: E402
 from eel.sleep import SleepConfig, sleep  # noqa: E402
 from eel import review as review_mod  # noqa: E402
 from eel.memory import MemoryStore  # noqa: E402
-from eel.gate import Gate  # noqa: E402
+from eel.gate import Gate, MIC_PROMPT  # noqa: E402
 from eel.initiative import InitiativeConfig  # noqa: E402
 from eel.initiative_loop import Ticker  # noqa: E402
 from eel.persona import load as load_persona  # noqa: E402
@@ -238,6 +238,10 @@ def main() -> int:
                     help="输入设备名子串（默认 Insta360）")
     ap.add_argument("--mic-wake", default="",
                     help="唤醒词；空=任何说话都触发；如 鲸鱼娘")
+    ap.add_argument("--mic-gate", choices=("off", "semantic"),
+                    default="semantic",
+                    help="本地麦克风转写门禁：off 不过滤 / "
+                         "semantic 先把转写交分类器判断是否该回")
     ap.add_argument("--dry-run", action="store_true",
                     help="只处理不发送（等同于 --send never）")
     ap.add_argument("--offline", action="store_true",
@@ -735,30 +739,78 @@ def main() -> int:
     print(f"数据目录：{data_dir}")
 
     mic_listener = None
+    mic_gate = None
     if args.mic == "on":
         if speech is None:
             print("麦克风：--voice off 时无法启用（需要本地 ASR/TTS）", flush=True)
         else:
             from eel.mic import MicListener
+            from eel.qqtext import is_no_reply
+
             owner = 2651208410
 
-            def _mic_respond(text: str) -> str:
+            if args.mic_gate == "semantic" and not args.offline:
+                try:
+                    from integrations.deepseek import make_caller
+
+                    mic_gate = Gate(
+                        mode="semantic",
+                        call=make_caller(timeout=8, retries=0),
+                        bot_name=args.gate_name,
+                        prompt=MIC_PROMPT,
+                        context_lines=6,
+                        history_path=data_dir / "mic-gate-history.json")
+                    print(f"麦克风门禁：semantic（载入 "
+                          f"{len(mic_gate.history)} 条，"
+                          f"{data_dir / 'mic-gate-history.json'}）",
+                          flush=True)
+                except Exception as exc:
+                    print(f"麦克风门禁不可用：{type(exc).__name__}: {exc}",
+                          flush=True)
+            else:
+                print(f"麦克风门禁：{args.mic_gate}"
+                      + ("（offline 跳过）" if args.offline else ""),
+                      flush=True)
+
+            def _mic_incoming(text: str):
                 from eel.onebot import Incoming
 
-                incoming = Incoming(
+                return Incoming(
                     scope="private", peer_id=owner, user_id=owner,
                     text=text, sender_name="主人", self_id=242649208,
                     voice_only=True, local_mic=True,
                     segments=[{"type": "text", "data": {
                         "text": f"[语音转写（自动，可能不准）] {text}"}}])
+
+            def _mic_admit(text: str) -> bool:
+                if mic_gate is None:
+                    return True
+                decision = mic_gate.decide(_mic_incoming(text))
+                print(f"[麦克风] 门禁："
+                      f"{'回' if decision.respond else '不回'}"
+                      f"（{decision.trigger} {decision.reason}）"
+                      f" conf={decision.confidence:.2f}", flush=True)
+                # 转写无论回不回都记入上下文；不接时只留这一句，
+                # 下一句门禁仍知道房间刚说过什么。
+                mic_gate.remember(f"房间：{text}")
+                return decision.respond
+
+            def _mic_respond(text: str) -> str:
+                incoming = _mic_incoming(text)
                 chat = session_factory(incoming)
                 out = chat.say(incoming)
-                return out["reply"] if isinstance(out, dict) else str(out)
+                reply = out["reply"] if isinstance(out, dict) else str(out)
+                if (mic_gate is not None and reply
+                        and not is_no_reply(reply)):
+                    mic_gate.remember(
+                        f"{args.gate_name}：{str(reply)[:200]}")
+                return reply
 
             mic_listener = MicListener(
                 speech=speech, respond=_mic_respond,
                 device_hint=args.mic_device, wake=args.mic_wake,
-                out_dir=data_dir / "media", log=print)
+                out_dir=data_dir / "media", log=print,
+                admit=_mic_admit)
             mic_listener.start()
             print(f"麦克风：开（设备 {args.mic_device!r}，"
                   f"wake={args.mic_wake or '无'}）", flush=True)

@@ -69,6 +69,36 @@ PROMPT = """群里有人发了消息。分两步判断。
   "reason": "为什么接/不接"}}
 """
 
+# 本地麦克风转写的预门禁：在把转写交给 Agent 之前先判断“是否在对助手说、该不该接”。
+# 与群聊门禁不同：麦克风会听到电视、背景聊天、自言自语和 ASR 噪声，默认宁可漏接，
+# 也不要对无关声音开口。`--mic-wake` 是更硬的唤醒词，这里是语义门禁。
+MIC_PROMPT = """房间里的麦克风自动转写了一段话。说话人可能是主人，也可能是电视、背景里的其他人、自言自语或转写噪声。
+判断助手现在要不要回应。
+
+只在明确是在对助手说话时接（respond=true）：
+- 叫助手名字、直接问助手问题、让助手做事、延续助手上一句
+- 对麦克风喊「喂」「在吗」「听得到吗」等，试探助手在不在/能不能听到
+- 主人正在和助手对话，这段明显是在回答/追问助手
+不接（respond=false）：
+- 背景里的其他人互相说话、电视/视频/音乐、打电话
+- 与助手无关的自言自语/陈述，不能确定是在对助手说
+- 只有“嗯/啊/哦”等语气词，且前面没有助手在等回应
+- 转写明显是乱码、过短、听不清
+不确定时倾向不接。
+
+最近本地对话（“房间”是麦克风转写，“{bot_name}”是助手回复）：
+{context}
+
+新的转写（自动，可能不准）：
+{message}
+
+只输出严格 JSON（不要解释）：
+{{"respond": true 或 false,
+  "role": "接的时候填 answer/supplement/correct/ask/banter，不接留空",
+  "angle": "接的时候一句话说明角度，不接留空",
+  "confidence": 0到1,
+  "reason": "为什么接/不接"}}"""
+
 
 @dataclass
 class Decision:
@@ -148,6 +178,7 @@ class Gate:
     min_confidence: float = 0.45
     history: list[str] = None
     history_path: Any = None       # 落盘路径：进程结束/重启后还能接着上文
+    prompt: str = PROMPT           # 群聊默认；本地麦克风传 MIC_PROMPT
 
     def __post_init__(self) -> None:
         if self.history is None:
@@ -225,11 +256,12 @@ class Gate:
             return Decision(False, "semantic", "别人正在互相接话")
 
         context = "\n".join(self.history[-self.context_lines:]) or "（无）"
-        prompt = PROMPT.format(
+        prompt = self.prompt.format(
             context=context,
             sender=getattr(incoming, "sender_name", "") or
             str(getattr(incoming, "user_id", "")),
-            message=text[:500])
+            message=text[:500],
+            bot_name=self.bot_name)
         try:
             raw = self.call(prompt)
         except Exception as exc:

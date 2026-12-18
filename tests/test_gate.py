@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from eel.gate import Decision, Gate, _at_me, parse  # noqa: E402
+from eel.gate import Decision, Gate, MIC_PROMPT, _at_me, parse  # noqa: E402
 from eel.onebot import Bot, parse_event  # noqa: E402
 
 
@@ -154,6 +154,27 @@ class TestGateDecide(unittest.TestCase):
         self.assertIn("异常", decision.reason)
 
 
+class TestMicGatePrompt(unittest.TestCase):
+    def test_mic_prompt_is_used_and_direct(self):
+        calls = []
+        gate = Gate(mode="semantic", call=lambda p: calls.append(p) or
+                    verdict(True, "answer"), prompt=MIC_PROMPT,
+                    bot_name="鲸鱼娘")
+        decision = gate.decide(Fake(text="在吗", sender="房间", scope="private"))
+        self.assertTrue(decision.respond)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("房间里的麦克风", calls[0])
+        self.assertIn("鲸鱼娘", calls[0])
+
+    def test_background_rejected(self):
+        gate = Gate(mode="semantic", prompt=MIC_PROMPT,
+                    call=lambda p: verdict(False, reason="背景陈述"))
+        decision = gate.decide(Fake(text="今天天气真不错", sender="房间",
+                                    scope="private"))
+        self.assertFalse(decision.respond)
+        self.assertIn("背景", decision.reason)
+
+
 class TestBotGate(unittest.TestCase):
     def _bot(self, gate, chat):
         allow = type("A", (), {"allows": lambda self, inc: (True, "")})()
@@ -197,3 +218,4 @@ class TestBotGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

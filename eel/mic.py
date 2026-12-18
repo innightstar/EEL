@@ -14,6 +14,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -39,7 +40,8 @@ class MicListener(threading.Thread):
                  max_speech_s: float = 20.0,
                  min_threshold: float = 0.008,
                  cooldown_s: float = 1.0,
-                 log=print) -> None:
+                 log=print,
+                 admit: Callable[[str], bool] | None = None) -> None:
         super().__init__(name="eel-mic", daemon=True)
         self.speech = speech
         self.respond = respond
@@ -53,6 +55,7 @@ class MicListener(threading.Thread):
         self.min_threshold = min_threshold
         self.cooldown_s = cooldown_s
         self.log = log
+        self.admit = admit
         self._stop_event = threading.Event()
         self._mute_until = 0.0
         self._busy = False
@@ -211,6 +214,15 @@ class MicListener(threading.Thread):
             if self.wake and self.wake not in text:
                 self.log(f"[麦克风] 未含唤醒词 {self.wake!r}，忽略")
                 return
+            if self.admit is not None:
+                try:
+                    allowed = bool(self.admit(text))
+                except Exception as exc:
+                    self.log(f"[麦克风] 门禁异常：{type(exc).__name__}: {exc}")
+                    allowed = False
+                if not allowed:
+                    self.log("[麦克风] 门禁：不回")
+                    return
             try:
                 reply = self.respond(text)
             except Exception as exc:
