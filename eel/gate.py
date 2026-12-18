@@ -22,6 +22,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import json
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -144,15 +147,41 @@ class Gate:
     context_lines: int = 4
     min_confidence: float = 0.45
     history: list[str] = None
+    history_path: Any = None       # 落盘路径：进程结束/重启后还能接着上文
 
     def __post_init__(self) -> None:
         if self.history is None:
             self.history = []
+        if self.history_path:
+            self._load()
+
+    def _load(self) -> None:
+        try:
+            data = json.loads(Path(self.history_path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, TypeError):
+            return
+        if isinstance(data, list):
+            self.history = [str(item) for item in data][-24:]
+
+    def save(self) -> None:
+        """把最近上下文写到磁盘。失败不影响主流程（上下文是缓存，不是真相）。"""
+        if not self.history_path:
+            return
+        try:
+            target = Path(self.history_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                json.dumps(self.history[-24:], ensure_ascii=False, indent=0),
+                encoding="utf-8")
+        except OSError:
+            pass
 
     def remember(self, line: str) -> None:
         self.history.append(line)
         if len(self.history) > 24:
             del self.history[:-24]
+        # 写穿：系统关机/进程被杀时不可能保证走到 atexit
+        self.save()
 
     def recent_context(self, limit: int = 12,
                        exclude_last: bool = True) -> list[str]:

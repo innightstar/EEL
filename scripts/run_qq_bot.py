@@ -427,8 +427,11 @@ def main() -> int:
         from integrations.deepseek import make_caller
 
         gate = Gate(mode=args.group_gate, call=make_caller(),
-                    bot_name=args.gate_name)
+                    bot_name=args.gate_name,
+                    history_path=data_dir / "gate-history.json")
         print(f"群聊门控：{args.group_gate}（@{args.gate_name} 直接回）")
+        print(f"群聊上下文：载入 {len(gate.history)} 条"
+              f"（{data_dir / 'gate-history.json'}）")
     else:
         print("群聊门控：关（群消息都回）")
 
@@ -690,9 +693,39 @@ def main() -> int:
         bot.client.send = lambda inc, text: {"dry": True, "would_send": text[:20]}
         print("⚠ dry-run：只处理不发送——用于确认第二条回复是谁发的")
     print(f"数据目录：{data_dir}")
+    # 退出时把内存里的状态落盘：上下文写穿已经在 Gate 里，这里兜底
+    import atexit
+    import signal as _signal
+
+    def _flush_state() -> None:
+        try:
+            if gate is not None:
+                gate.save()
+            if behaviour is not None:
+                behaviour._save()
+        except Exception as exc:
+            print(f"[退出] 落盘异常：{exc}", flush=True)
+
+    atexit.register(_flush_state)
+    for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        _sig = getattr(_signal, _sig_name, None)
+        if _sig is None:
+            continue
+
+        def _handler(signum, frame, _name=_sig_name):
+            print(f"[退出] 收到 {_name}，上下文落盘…", flush=True)
+            _flush_state()
+            raise SystemExit(0)
+
+        try:
+            _signal.signal(_sig, _handler)
+        except (ValueError, OSError):
+            pass
+
     try:
         serve_http(bot, host=args.host, port=args.port)
     except KeyboardInterrupt:
+        _flush_state()
         print(f"\n退出。统计：{bot.stats()}")
     return 0
 
