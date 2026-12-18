@@ -88,3 +88,14 @@ python -m pip install -i https://mirrors.aliyun.com/pypi/simple edge-tts
   `zh-CN-XiaoyiNeural`，我可以直接改默认
 - QQ 语音回复和本地麦克风回复共用同一 `Speech`，所以两边都换成了神经音色
 - 歌声合成（SVS）不是 Edge TTS 能做的；已另做调研并实测 SXSEditor + SoulX-Singer，见 [svs.md](svs.md)
+
+## 后续升级：沃雅妮莎 RVC 声线（2026-12-19）
+
+- 现在 `Speech.synthesize()` 在 edge/SAPI 源音频之后多了一步 **本地 RVC 变声**：
+  Edge 的 Xiaoxiao 仍负责内容和语调，RVC 模型 `woyanisha08` 只负责把音色换成
+  沃雅妮莎；输出为 WAV。
+- 语音链路：`edge-tts → RVC worker(127.0.0.1:5057) → WAV`；worker 不可用时回退源声，
+  日志会明确打印 `[TTS] RVC 转换失败，回退原声`。
+- 新增启动/配置参数和独立运行时，详见 [rvc.md](rvc.md)；新增试听
+  [tts-woyanisha.wav](tts-woyanisha.wav)。
+- 全量测试已包含新的 RVC 客户端/Speech 回退用例。

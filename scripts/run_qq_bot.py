@@ -232,6 +232,16 @@ def main() -> int:
                     help="Edge 中文音色（Xiaoxiao/Xiaoyi/Yunxi/Yunjian…）")
     ap.add_argument("--sapi-voice", default="Microsoft Huihui Desktop",
                     help="SAPI 回退音色")
+    ap.add_argument("--rvc-url", default="http://127.0.0.1:5057",
+                    help="RVC 变声 worker 地址；空=不用 RVC（保持源声）")
+    ap.add_argument("--rvc-pitch", type=int, default=0,
+                    help="RVC 变调半音数")
+    ap.add_argument("--rvc-index-rate", type=float, default=0.6,
+                    help="RVC index_rate（0-1）")
+    ap.add_argument("--rvc-f0", choices=("rmvpe", "pm", "harvest", "dio"),
+                    default="rmvpe", help="RVC 音高提取算法")
+    ap.add_argument("--rvc-protect", type=float, default=0.33,
+                    help="RVC protect（0-0.5）")
     ap.add_argument("--mic", choices=("on", "off"), default="off",
                     help="本地麦克风语音对话（默认关；启动脚本会显式打开）")
     ap.add_argument("--mic-device", default="Insta360",
@@ -704,7 +714,12 @@ def main() -> int:
         from eel.voice import Speech
         speech = Speech(tts_voice=args.tts_voice,
                         sapi_voice=args.sapi_voice,
-                        tts_engine=args.tts_engine)
+                        tts_engine=args.tts_engine,
+                        rvc_url=args.rvc_url,
+                        rvc_pitch=args.rvc_pitch,
+                        rvc_index_rate=args.rvc_index_rate,
+                        rvc_f0_method=args.rvc_f0,
+                        rvc_protect=args.rvc_protect)
         print("语音：开（入站转写"
               + (" + 纯语音回复" if args.voice_reply == "on" else "；只转写不回语音")
               + f"；TTS {args.tts_engine} / {args.tts_voice}）", flush=True)

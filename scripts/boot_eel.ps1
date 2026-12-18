@@ -34,6 +34,14 @@ try {
 }
 Write-Log "napcat step done"
 
+# 2.5) RVC voice worker (woyanisha08 ONNX, localhost:5057)
+try {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\start_rvc.ps1") -WindowStyle Hidden
+} catch {
+    Write-Log ("start_rvc failed: " + $_.Exception.Message)
+}
+Write-Log "rvc step done"
+
 # 3) Sentinels (start only missing ids)
 $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue
 foreach ($id in @("s1", "s2", "s3")) {

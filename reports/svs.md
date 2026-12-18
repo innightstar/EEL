@@ -87,3 +87,12 @@ $notes = '[{"pitch":60,"start":0,"duration":1,"lyric":"你"},{"pitch":62,"start"
 - SXSEditor：MIT。
 - SoulX-Singer ONNX：ModelScope README 标注 Apache-2.0。
 - 部署前仍需确认参考声音的授权与使用范围。
+
+## 后续：已换成沃雅妮莎 RVC 声线（2026-12-19）
+
+- 把通用音色的 `svs-sing-chinese-32.wav` 送过本地 RVC worker（woyanisha08），
+  生成 [svs-woyanisha.wav](svs-woyanisha.wav)，已用 QQ 语音发给主人。
+- RVC 侧是通用后处理：只要给 worker 一个 WAV 就能变声；日常说话也走同一 worker，
+  见 [rvc.md](rvc.md)。
+- **仍未做**：EEL 的“点歌/唱歌”在线入口（歌词→音符→SXSEditor→RVC→QQ/扬声器）。
+  当前这步只替换了已有唱歌试听的声线。

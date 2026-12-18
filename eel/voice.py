@@ -37,6 +37,7 @@ DEFAULT_TTS_VOICE = "zh-CN-XiaoxiaoNeural"
 DEFAULT_SAPI_VOICE = "Microsoft Huihui Desktop"
 MAX_TTS_CHARS = 160
 EDGE_TIMEOUT_S = 15.0
+RVC_TIMEOUT_S = 180.0
 
 
 def _ort_dll_dir() -> Path | None:
@@ -153,13 +154,37 @@ class Speech:
                  tts_voice: str = DEFAULT_TTS_VOICE,
                  sapi_voice: str = DEFAULT_SAPI_VOICE,
                  tts_engine: str = "auto",
-                 num_threads: int = 4) -> None:
+                 num_threads: int = 4,
+                 rvc_url: str | None = None,
+                 rvc_pitch: int = 0,
+                 rvc_index_rate: float = 0.6,
+                 rvc_f0_method: str = "rmvpe",
+                 rvc_protect: float = 0.33,
+                 rvc_model_id: str = "woyanisha08-v2") -> None:
         self.model_dir = Path(model_dir or os.environ.get("EEL_VOICE_MODEL")
                               or MODEL_DIR)
         self.tts_voice = tts_voice or DEFAULT_TTS_VOICE
         self.sapi_voice = sapi_voice or DEFAULT_SAPI_VOICE
         self.tts_engine = (tts_engine or "auto").lower()
         self.num_threads = num_threads
+        self.rvc_url = (rvc_url if rvc_url is not None
+                        else os.environ.get("EEL_RVC_URL", "")).strip().rstrip("/")
+        self.rvc_pitch = int(rvc_pitch or 0)
+        self.rvc_index_rate = float(rvc_index_rate)
+        self.rvc_f0_method = str(rvc_f0_method or "rmvpe")
+        self.rvc_protect = float(rvc_protect)
+        self.rvc_model_id = str(rvc_model_id or "woyanisha08-v2")
+        self.rvc_available = False
+        if self.rvc_url:
+            try:
+                from .rvc import health
+                self.rvc_available = bool(health(self.rvc_url, timeout=2.0))
+            except Exception as exc:
+                print(f"[TTS] RVC 探测失败：{type(exc).__name__}: {exc}",
+                      flush=True)
+            print(f"[TTS] RVC 声线："
+                  f"{'开' if self.rvc_available else '不可用（使用原声）'}"
+                  f"（{self.rvc_url}）", flush=True)
         self._recognizer = None
         self._lock = threading.RLock()
         self._tts_lock = threading.Lock()
@@ -216,15 +241,45 @@ class Speech:
         mode = (engine or self.tts_engine or "auto").lower()
         if mode not in ("auto", "edge", "sapi"):
             mode = "auto"
+        source: Path | None = None
         if mode in ("auto", "edge"):
             try:
-                return self._synthesize_edge(spoken, out)
+                source = self._synthesize_edge(spoken, out)
             except Exception as exc:
                 if mode == "edge":
                     raise
                 print(f"[TTS] edge 合成失败，回退 SAPI："
                       f"{type(exc).__name__}: {exc}", flush=True)
-        return self._synthesize_sapi(spoken, out)
+        if source is None:
+            source = self._synthesize_sapi(spoken, out)
+        return self._maybe_rvc(source, out)
+
+    def _maybe_rvc(self, source: Path, out: Path) -> Path:
+        if not (self.rvc_url and self.rvc_available):
+            return source
+        key = hashlib.sha1(
+            f"rvc\n{self.rvc_model_id}\n{self.rvc_pitch}\n"
+            f"{self.rvc_index_rate}\n{self.rvc_protect}\n"
+            f"{self.rvc_f0_method}\n{source.name}".encode("utf-8")
+        ).hexdigest()[:16]
+        target = out / f"rvc-{key}.wav"
+        if target.exists() and target.stat().st_size > 1000:
+            return target
+        try:
+            from .rvc import convert
+            convert(self.rvc_url, source, target,
+                    pitch=self.rvc_pitch,
+                    index_rate=self.rvc_index_rate,
+                    f0_method=self.rvc_f0_method,
+                    protect=self.rvc_protect,
+                    timeout=RVC_TIMEOUT_S)
+            if target.exists() and target.stat().st_size > 1000:
+                return target
+            raise RuntimeError("RVC 没有生成音频")
+        except Exception as exc:
+            print(f"[TTS] RVC 转换失败，回退原声："
+                  f"{type(exc).__name__}: {exc}", flush=True)
+            return source
 
     def _synthesize_edge(self, spoken: str, out: Path) -> Path:
         try:
