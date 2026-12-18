@@ -61,6 +61,7 @@ class Incoming:
     gate: dict[str, Any] = field(default_factory=dict)
     # 群聊最近几句（由桥从 Gate.history 取出）：门控看得到、会话 Agent 也要看得到
     context: list[str] = field(default_factory=list)
+    voice_only: bool = False        # 只含语音（无正文/图片）：读到了就回语音
 
     @property
     def is_self(self) -> bool:
@@ -164,6 +165,17 @@ class OneBotClient:
         key = "group_id" if incoming.scope == GROUP else "user_id"
         return self._post(action, {key: incoming.peer_id, "message": text})
 
+    def send_segments(self, incoming: Incoming,
+                      segments: list[dict[str, Any]]) -> dict[str, Any]:
+        action = "send_group_msg" if incoming.scope == GROUP else "send_private_msg"
+        key = "group_id" if incoming.scope == GROUP else "user_id"
+        return self._post(action, {key: incoming.peer_id, "message": segments})
+
+    def get_record(self, file: str, out_format: str = "wav") -> dict[str, Any]:
+        """让 NapCat 把语音（silk）转成 wav；返回完整响应（data.file 是本地路径）。"""
+        return self._post("get_record", {"file": file,
+                                         "out_format": out_format})
+
 
 @dataclass
 class Bot:
@@ -187,6 +199,9 @@ class Bot:
     gate: Any = None                  # 群聊门控：判断要不要回应
     gate_log: Path | None = None       # 事后门控的判定记录（训练标签）
     ticker: Any = None                # 主动开口的调度器（默认无）
+    speech: Any = None                # 本地语音引擎（入站转写 + 出站合成）
+    voice_reply: bool = True          # 收到纯语音时把回复合成语音发回
+    voice_max_chars: int = 160        # 语音回复最长字数，超过改发文本
     wal: Any = None                    # NapCat→Agent 的增量灾备（未完成消息）
     seen: set[str] = field(default_factory=set)
     handled: int = 0
@@ -248,6 +263,9 @@ class Bot:
             self.skipped += 1
             return {"ok": True, "skipped": "duplicate"}
         self.seen.add(key)
+        if any(isinstance(seg, dict) and seg.get("type") == "record"
+               for seg in incoming.segments):
+            self._prepare_voice(incoming)
         if not incoming.text:
             self.skipped += 1
             return {"ok": True, "skipped": "empty text"}
@@ -262,7 +280,9 @@ class Bot:
         # 门控不再前置拦截——先拦的话 Agent 看不到被拦的消息，
         # 既丢上下文，也永远学不会"什么时候不该说话"。
         if self.gate is not None and incoming.scope == "group":
-            self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
+            _gate_text = (f"[语音] {incoming.text}"
+                          if incoming.voice_only else incoming.text)
+            self.gate.remember(f"{incoming.sender_name}：{_gate_text}")
             incoming.context = self.gate.recent_context(limit=24)
 
         if self.media_dir is not None:
@@ -288,9 +308,9 @@ class Bot:
 
         # 事后门控：Agent 先看到全部消息、先自己决定说不说；
         # 门控再判一次并记成标签（Agent 的 [[不回]] 优先，不发送）
+        _text = str(reply or "").strip()
+        agent_skipped = is_no_reply(_text)
         if self.gate is not None and incoming.scope == "group":
-            _text = str(reply or "").strip()
-            agent_skipped = is_no_reply(_text)
             decision = self.gate.decide(incoming)
             incoming.gate = decision.to_dict()
             self._record_gate(incoming, _text, agent_skipped, decision)
@@ -314,6 +334,51 @@ class Bot:
                 print(f"[门控] 事后标签：会判不回"
                       f"（{decision.trigger} {decision.reason}）；"
                       f"但 Agent 选择了回复，以 Agent 为准", flush=True)
+
+        if agent_skipped and incoming.scope != "group" and incoming.voice_only:
+            self.skipped_texts.append(incoming.text)
+            print("[门控] Agent 不接话（[[不回]]）", flush=True)
+            return {"ok": True, "reply": "", "skipped": "no-reply",
+                    "agent_choice": "no-reply"}
+
+        # 语音回复：收到纯语音时合成语音，直接走 OneBot 发送，
+        # 并在 HTTP 响应里**不给 reply**，避免 NapCat quick-reply 再发一条文本。
+        if (self.speech is not None and self.voice_reply
+                and incoming.voice_only and not agent_skipped):
+            try:
+                from .voice import tts_text
+
+                spoken = tts_text(str(reply or ""), self.voice_max_chars)
+            except Exception as exc:
+                self.errors.append(f"语音文本处理失败：{exc}")
+                spoken = ""
+            if spoken:
+                try:
+                    wav = self.speech.synthesize(spoken, self.media_dir)
+                    sent = self.client.send_segments(
+                        incoming,
+                        [{"type": "record", "data": {"file": str(wav)}}])
+                    if sent:
+                        self.sent_calls += 1
+                        self.handled += 1
+                        if self.gate is not None and incoming.scope == "group":
+                            name = self.gate.bot_name or "助手"
+                            self.gate.remember(
+                                f"{name}：[语音] {str(reply)[:200]}")
+                        print(f"[发送] 语音 #{self.sent_calls} {incoming.scope} "
+                              f"{incoming.peer_id} len={len(str(reply))} "
+                              f"mid={incoming.message_id}", flush=True)
+                        result = {"ok": True, "skipped": "voice-reply",
+                                  "voice": True, "sent": sent}
+                        if policy_info:
+                            result["policy"] = policy_info
+                        return result
+                except Exception as exc:
+                    self.errors.append(f"语音回复失败：{exc}")
+                    print(f"[语音] 回复失败，回退文本："
+                          f"{type(exc).__name__}: {exc}", flush=True)
+            else:
+                print("[语音] 回复过长或不可朗读，回退文本", flush=True)
 
         # 发送策略
         if self.send_mode == "never":
@@ -379,6 +444,104 @@ class Bot:
                 }, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+    def _prepare_voice(self, incoming: Incoming) -> None:
+        """NapCat 语音 → get_record(wav) → 本地 ASR 转写，并写进消息文本/消息段。"""
+        import base64
+        import hashlib
+        import shutil
+        import tempfile
+
+        segments = incoming.segments
+        records = [seg for seg in segments
+                   if isinstance(seg, dict) and seg.get("type") == "record"]
+        if not records:
+            return
+        has_text = any(
+            isinstance(seg, dict) and seg.get("type") == "text"
+            and str((seg.get("data") or {}).get("text") or "").strip()
+            for seg in segments)
+        has_media = any(
+            isinstance(seg, dict) and seg.get("type") in ("image", "video", "file")
+            for seg in segments)
+        incoming.voice_only = not has_text and not has_media
+        transcripts: list[str] = []
+        for segment in records:
+            if self.speech is None:
+                continue
+            data = segment.setdefault("data", {})
+            result = None
+            candidates: list[str] = []
+            for key in ("file", "file_id", "path", "url"):
+                value = str(data.get(key) or "")
+                if value and value not in candidates:
+                    candidates.append(value)
+            for candidate in candidates:
+                try:
+                    candidate_result = self.client.get_record(candidate, "wav")
+                except Exception as exc:
+                    self.errors.append(f"get_record 失败：{exc}")
+                    continue
+                if (candidate_result.get("status") == "ok"
+                        and isinstance(candidate_result.get("data"), dict)):
+                    result = candidate_result
+                    break
+            if result is None:
+                continue
+            rdata = result.get("data") or {}
+            path = str(rdata.get("file") or rdata.get("url") or "")
+            source = Path(path) if path else None
+            target = None
+            try:
+                base64_data = rdata.get("base64") or ""
+                if self.media_dir is not None:
+                    base = Path(self.media_dir)
+                    base.mkdir(parents=True, exist_ok=True)
+                    key_src = str(data.get("file") or data.get("file_id")
+                                  or path or "voice")
+                    target = base / ("voice-" + hashlib.sha1(
+                        key_src.encode("utf-8")).hexdigest()[:12] + ".wav")
+                    if not target.exists():
+                        if source is not None and source.exists():
+                            shutil.copyfile(source, target)
+                        elif base64_data:
+                            target.write_bytes(base64.b64decode(base64_data))
+                elif source is not None and source.exists():
+                    target = source
+                elif base64_data:
+                    tmp = Path(tempfile.gettempdir()) / "eel-voice"
+                    tmp.mkdir(parents=True, exist_ok=True)
+                    target = tmp / (hashlib.sha1(
+                        str(data.get("file") or "voice").encode("utf-8")
+                    ).hexdigest()[:12] + ".wav")
+                    if not target.exists():
+                        target.write_bytes(base64.b64decode(base64_data))
+                if target is None or not target.exists():
+                    raise RuntimeError("get_record 没有返回可读音频")
+                data["local"] = str(target)
+                transcript = self.speech.transcribe(target)
+            except Exception as exc:
+                self.errors.append(f"语音转写失败：{exc}")
+                print(f"[语音] 转写失败：{type(exc).__name__}: {exc}",
+                      flush=True)
+                continue
+            transcript = str(transcript or "").strip()
+            if transcript:
+                transcripts.append(transcript)
+                print(f"[语音] 转写：{transcript[:120]}", flush=True)
+            else:
+                print("[语音] 转写为空", flush=True)
+        if transcripts:
+            joined = " ".join(transcripts)
+            if incoming.voice_only:
+                incoming.text = joined
+            segments.append({"type": "text",
+                             "data": {"text": "[语音转写（自动，可能不准）] "
+                                              + joined}})
+        elif incoming.voice_only:
+            incoming.text = "[语音]"
+            segments.append({"type": "text",
+                             "data": {"text": "[语音]（未能转写）"}})
 
     def _cache_media(self, incoming: Incoming) -> None:
         """把图片等媒体下到本地，并在消息段里补 `local` 路径。

@@ -113,6 +113,8 @@ def render_segments(segments, fallback_text: str = "") -> str:
             parts.append("@所有人" if target == "all" else f"@({target})")
         elif kind == "reply":
             parts.append("[回复某条消息]")
+        elif kind == "record":
+            parts.append("[语音]")
         else:
             label = SEGMENT_LABELS.get(kind)
             if not label:

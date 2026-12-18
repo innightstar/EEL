@@ -220,6 +220,10 @@ def main() -> int:
                     help="桥是否主动发送：never=不发（默认；HTTP 响应里的 reply 会被 "
                          "NapCat quick-reply 自动发回，群聊带引用）；"
                          "auto=没发过才补发；always=总是发")
+    ap.add_argument("--voice", choices=("on", "off"), default="on",
+                    help="语音：入站转写（sherpa-onnx）+ 出站合成（Windows SAPI）")
+    ap.add_argument("--voice-reply", choices=("on", "off"), default="on",
+                    help="收到纯语音时用语音回复（太长/失败回退文本）")
     ap.add_argument("--dry-run", action="store_true",
                     help="只处理不发送（等同于 --send never）")
     ap.add_argument("--offline", action="store_true",
@@ -677,11 +681,27 @@ def main() -> int:
 
         KeepAwake().start()
 
+    speech = None
+    if args.voice == "on":
+        from eel.voice import Speech
+        speech = Speech()
+        print("语音：开（入站转写"
+              + (" + 纯语音回复" if args.voice_reply == "on" else "；只转写不回语音")
+              + "）", flush=True)
+        if not speech.model_available:
+            print(f"⚠ 找不到 ASR 模型：{speech.model_dir}"
+                  "（可运行 python scripts/fetch_voice.py --model 下载）",
+                  flush=True)
+    else:
+        print("语音：关", flush=True)
+
     wal = InboxWAL(data_dir / "inbox-wal.jsonl")
     bot = Bot(client, session_factory, allowlist=allow, gate=gate,
               gate_log=(data_dir / "group-decisions.jsonl"
                         if args.group_gate != "off" else None),
               ticker=ticker,
+              speech=speech,
+              voice_reply=(args.voice_reply == "on"),
               wal=wal,
               notify_denied=args.notify_denied,
               send_mode="never" if args.dry_run else args.send,

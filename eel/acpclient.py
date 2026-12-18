@@ -666,6 +666,12 @@ class AcpBackedChat:
 
         prompt = for_agent(text)
 
+        if getattr(text, "voice_only", False):
+            prompt = ("[语音] 对方发来的是语音消息（上面是自动转写，可能不准；"
+                      "同音错字请按上下文理解）。你的回复会优先以语音发回，"
+                      "请用口语、短句、1-2 句，避免列表、链接、代码、表格和复杂符号。\n\n"
+                      + prompt)
+
         # 群聊：Agent 自己决定接不接话（门控在它之后才判）
         if getattr(text, "scope", "") == "group":
             prompt = ("[群聊参与] 群里每条通过准入的消息都会送到你面前。"
