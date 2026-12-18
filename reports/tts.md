@@ -87,3 +87,4 @@ python -m pip install -i https://mirrors.aliyun.com/pypi/simple edge-tts
 - 默认音色选 Xiaoxiao（自然、通用）；如果你更想要少女感，试
   `zh-CN-XiaoyiNeural`，我可以直接改默认
 - QQ 语音回复和本地麦克风回复共用同一 `Speech`，所以两边都换成了神经音色
+- 歌声合成（SVS）不是 Edge TTS 能做的；已另做调研并实测 SXSEditor + SoulX-Singer，见 [svs.md](svs.md)
