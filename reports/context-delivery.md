@@ -1,3 +1,5 @@
+> **更正（12-18 20:58）**：本文第二节“bot 发不出去、改 --send auto”的结论是错的。直接用 Python POST 到 8080 的假事件绕过了 NapCat 的 quick-reply（HTTP 响应里的 reply 会被 NapCat 自动发回；群聊带引用）。真实链路一直是 quick-reply；改成 auto 后出现“直接+引用”两条，已回退 `--send never`。详见 [duplicate-reply.md](duplicate-reply.md)。
+
 # 上下文割裂的排查与改进（顺带修了一个发送回归）
 
 ## 一、最近对话的证据

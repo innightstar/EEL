@@ -43,7 +43,7 @@ function Start-Bot {
     $args = @(
         "-u", "scripts/run_qq_bot.py",
         "--backend", $Backend,
-        "--send", "auto",
+        "--send", "never",
         "--hot-sentinel", "127.0.0.1:26379,127.0.0.1:26380",
         "--adversary", "on",
         "--evolve", "on",

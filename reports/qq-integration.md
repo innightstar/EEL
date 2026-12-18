@@ -11,13 +11,16 @@ run_qq_bot.py :8080（白名单 → 每 peer 一个常驻 ACP 会话）
         ↓ JSON-RPC over stdio
 dsh --profile acp（常驻，多会话，**全工具**）
         ↓
-回复：**桥来发**（`--send auto`；发送前查最近自己发过的文本，避免和 agent 自己发重复）
+回复：**NapCat quick-reply** —— bot 的 HTTP 响应里带 `reply` 字段，NapCat 自动发回（群聊带引用、私聊直接）；桥自己不发（`--send never`）
 ```
 
 ## 为什么桥不发送
 
-排查发现「每条消息回两遍」的根因：**agent 手里有全套工具 + 网络 + 完整
-message_id/群号，它自己用 OneBot API 发了一条引用回复**，桥又发了一条纯文本。
+12-18 核实后的结论：之前「agent 自己发引用回复」的判断**没有证据**——
+群会话的 ACP 记录里没有发送工具调用，prompt 也不暴露 message_id。
+实际机制是 **NapCat quick-reply**：bot 的 HTTP 响应体里有 `{"reply": ...}`，
+NapCat 会自动把它发回；群聊带引用、私聊直接。
+所以「回两条」= 桥自己发（`--send auto`）+ quick-reply 同时生效。
 
 三道措施都试过，都不能根治（因为 agent 能读 `D:\NapCat\config\*.json` 拿到令牌）：
 
@@ -27,13 +30,13 @@ message_id/群号，它自己用 OneBot API 发了一条引用回复**，桥又�
 | API 令牌 | 裸 curl 被 403，但 agent 能读配置拿到令牌 |
 | 发送前查重 | 只在我们之后发时有效 |
 
-最终选择：**桥不发（`--send never`）**，让 agent 自己发 → 只有一条。
+最终选择：**桥不发（`--send never`）**，由 NapCat quick-reply 发送响应里的 reply → 只有一条。
 
 ## 已知风险（方案 C 的代价，白名单是唯一边界）
 
 1. **agent 能读整台机器**：实测一句「自检」让它遍历磁盘，dump 了
    `C:\Users\26512\.dsh\sessions`（会话记录）、asar、仓库，写了 49.9 MB 中间文件。
-2. **agent 能自己发消息**：这就是重复回复的来源；关掉桥的发送后它变成"唯一发送方"。
+2. **agent 理论上能自己发消息**：它有全套工具和网络，也能读 NapCat 配置拿令牌。不过 12-18 核实实际重复不是它发的，而是 quick-reply；桥不发时 quick-reply 是唯一发送方。
 3. **能改文件**：它有 `write` / `pwsh`，工作目录虽在 `runs/qq-bot/acp/<peer>`，
    但沙箱是 workspace-write，没有把它关在外面的硬约束。
 

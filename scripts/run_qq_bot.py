@@ -217,7 +217,8 @@ def main() -> int:
                     default="auto", help="L2 热记忆后端（默认自动选 Redis）")
     ap.add_argument("--send", choices=("never", "auto", "always"),
                     default="never",
-                    help="桥是否主动发送：never=不发（默认，agent 自己会发）；"
+                    help="桥是否主动发送：never=不发（默认；HTTP 响应里的 reply 会被 "
+                         "NapCat quick-reply 自动发回，群聊带引用）；"
                          "auto=没发过才补发；always=总是发")
     ap.add_argument("--dry-run", action="store_true",
                     help="只处理不发送（等同于 --send never）")
@@ -691,7 +692,7 @@ def main() -> int:
         f"{_vision.model} @ {_vision.base_url}"
         if getattr(_vision, "ready", False) else "未配置（图片只给路径）"))
     print(f"发送策略：{bot.send_mode}"
-          + ("（桥不发送，等 agent 自己发）" if bot.send_mode == "never" else ""))
+          + ("（桥不发；NapCat quick-reply 会发 HTTP 响应里的 reply）" if bot.send_mode == "never" else ""))
     if args.dry_run:
         bot.client.send = lambda inc, text: {"dry": True, "would_send": text[:20]}
         print("⚠ dry-run：只处理不发送——用于确认第二条回复是谁发的")
