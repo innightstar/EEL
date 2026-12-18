@@ -166,6 +166,10 @@ class TestMicGatePrompt(unittest.TestCase):
         self.assertIn("房间里的麦克风", calls[0])
         self.assertIn("鲸鱼娘", calls[0])
 
+    def test_loose_policy_is_encoded(self):
+        self.assertIn("宽松", MIC_PROMPT)
+        self.assertIn("优先接", MIC_PROMPT)
+
     def test_background_rejected(self):
         gate = Gate(mode="semantic", prompt=MIC_PROMPT,
                     call=lambda p: verdict(False, reason="背景陈述"))

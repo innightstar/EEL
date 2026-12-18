@@ -241,7 +241,7 @@ def main() -> int:
     ap.add_argument("--mic-gate", choices=("off", "semantic"),
                     default="semantic",
                     help="本地麦克风转写门禁：off 不过滤 / "
-                         "semantic 先把转写交分类器判断是否该回")
+                         "semantic 先用宽松分类器判断是否该回")
     ap.add_argument("--dry-run", action="store_true",
                     help="只处理不发送（等同于 --send never）")
     ap.add_argument("--offline", action="store_true",
