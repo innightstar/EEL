@@ -161,7 +161,7 @@ class Gate:
         except (OSError, json.JSONDecodeError, TypeError):
             return
         if isinstance(data, list):
-            self.history = [str(item) for item in data][-24:]
+            self.history = [str(item) for item in data][-100:]
 
     def save(self) -> None:
         """把最近上下文写到磁盘。失败不影响主流程（上下文是缓存，不是真相）。"""
@@ -171,15 +171,15 @@ class Gate:
             target = Path(self.history_path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
-                json.dumps(self.history[-24:], ensure_ascii=False, indent=0),
+                json.dumps(self.history[-100:], ensure_ascii=False, indent=0),
                 encoding="utf-8")
         except OSError:
             pass
 
     def remember(self, line: str) -> None:
         self.history.append(line)
-        if len(self.history) > 24:
-            del self.history[:-24]
+        if len(self.history) > 100:
+            del self.history[:-100]
         # 写穿：系统关机/进程被杀时不可能保证走到 atexit
         self.save()
 

@@ -11,7 +11,7 @@ run_qq_bot.py :8080（白名单 → 每 peer 一个常驻 ACP 会话）
         ↓ JSON-RPC over stdio
 dsh --profile acp（常驻，多会话，**全工具**）
         ↓
-回复：**由 agent 自己发**（桥发 `--send never`）
+回复：**桥来发**（`--send auto`；发送前查最近自己发过的文本，避免和 agent 自己发重复）
 ```
 
 ## 为什么桥不发送

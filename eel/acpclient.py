@@ -521,7 +521,7 @@ class AcpSessions:
 
 
 
-def context_block(lines: list[str], max_lines: int = 12,
+def context_block(lines: list[str], max_lines: int = 24,
                   max_chars: int = 220) -> str:
     """群聊最近记录 → prompt 块。"""
     cleaned = [str(line).strip() for line in (lines or []) if str(line).strip()]
@@ -675,7 +675,12 @@ class AcpBackedChat:
                       "- 不接：两个不同的人在互相接话（被@除外）、"
                       "重复别人说过的、没依据的纠正、你没什么可加的\n"
                       "想接就正常回；不接就**只输出** [[不回]]。"
-                      "不要解释你为什么接或不接。\n\n" + prompt)
+                      "不要解释你为什么接或不接。\n"
+                      "接话时**先接住对方刚说的具体那一点**再表达你的看法，"
+                      "别突然评价整体或换话题；\n"
+                      "你只看到上面列出的最近群聊和你的会话记录——"
+                      "**更早的你看不到**，不要对『以前/最近变化』下结论，"
+                      "没依据就直说没依据。\n\n" + prompt)
         # 群聊上下文：门控早就看得到历史，Agent 以前只看到当前这一条
         group_block = context_block(getattr(text, "context", []) or [])
         if group_block:

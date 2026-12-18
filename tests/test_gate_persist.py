@@ -32,14 +32,14 @@ class TestGatePersistence(unittest.TestCase):
         self.assertEqual(again.history, ["甲：第一句", "乙：第二句"])
         self.assertEqual(again.recent_context(limit=5), ["甲：第一句"])
 
-    def test_caps_at_24(self):
+    def test_caps_at_100(self):
         gate = Gate(mode="off", history_path=self.path)
-        for i in range(30):
+        for i in range(130):
             gate.remember(f"甲：第{i}句")
-        self.assertEqual(len(gate.history), 24)
+        self.assertEqual(len(gate.history), 100)
         again = Gate(mode="off", history_path=self.path)
-        self.assertEqual(len(again.history), 24)
-        self.assertIn("第29句", again.history[-1])
+        self.assertEqual(len(again.history), 100)
+        self.assertIn("第129句", again.history[-1])
 
     def test_corrupt_file_ignored(self):
         self.path.write_text("{坏掉", encoding="utf-8")

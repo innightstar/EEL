@@ -235,7 +235,7 @@ class Bot:
         # 既丢上下文，也永远学不会"什么时候不该说话"。
         if self.gate is not None and incoming.scope == "group":
             self.gate.remember(f"{incoming.sender_name}：{incoming.text}")
-            incoming.context = self.gate.recent_context(limit=12)
+            incoming.context = self.gate.recent_context(limit=24)
 
         if self.media_dir is not None:
             self._cache_media(incoming)
@@ -307,6 +307,9 @@ class Bot:
                 self.duplicates += 1
                 print(f"[查重] 已发过同样内容，跳过发送"
                       f"（mid={incoming.message_id}）", flush=True)
+                if self.gate is not None and incoming.scope == "group":
+                    name = self.gate.bot_name or "助手"
+                    self.gate.remember(f"{name}：{str(reply)[:200]}")
                 return {"ok": True, "skipped": "duplicate-send", "reply": reply}
 
         self.sent_calls += 1
