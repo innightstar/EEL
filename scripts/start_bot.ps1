@@ -1,7 +1,7 @@
 ﻿param(
     [switch]$Watch,          # 守护模式：进程没了自动拉起
     [string]$Backend = "acp",
-    [string]$Initiative = "off",
+    [string]$Initiative = "on",
     [string]$GroupGate = "semantic",
     [int]$Port = 8080
 )
@@ -11,6 +11,7 @@
 # 现在有 /health、有统一启动口、有守护循环。
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 Set-Location $root
 
@@ -43,7 +44,7 @@ function Start-Bot {
         "-u", "scripts/run_qq_bot.py",
         "--backend", $Backend,
         "--send", "never",
-        "--hot-backend", "auto",
+        "--hot-sentinel", "127.0.0.1:26379,127.0.0.1:26380",
         "--adversary", "on",
         "--evolve", "on",
         "--amend", "on",
@@ -51,6 +52,14 @@ function Start-Bot {
         "--group-gate", $GroupGate,
         "--gate-name", "鲸鱼娘",
         "--initiative", $Initiative,
+        "--initiative-prob", "0.03",
+        "--initiative-idle", "180",
+        "--initiative-cooldown", "900",
+        "--explore", "on",
+        "--explore-interval", "120",
+        "--explore-idle", "60",
+        "--explore-per-hour", "2",
+        "--review", "on",
         "--port", "$Port",
         "--host", "0.0.0.0",
         "--base-url", "http://127.0.0.1:3000",
@@ -63,29 +72,37 @@ function Start-Bot {
 }
 
 function Wait-Healthy([int]$Seconds = 40) {
+    $check = Join-Path $root "scripts\healthcheck.py"
     for ($i = 0; $i -lt $Seconds; $i++) {
+        & $py $check 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $raw = & $py $check --json 2>$null
+            try { return ($raw | ConvertFrom-Json) } catch { return @{ ok = $true } }
+        }
         Start-Sleep -Seconds 1
-        try {
-            $r = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3
-            if ($r.ok) { return $r }
-        } catch { }
     }
     return $null
 }
 
 function Show-Health {
+    $check = Join-Path $root "scripts\healthcheck.py"
+    & $py $check 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "健康检查失败：服务没在监听 /health" -ForegroundColor Red
+        return $false
+    }
+    $raw = & $py $check --json 2>$null
     try {
-        $r = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5
+        $r = $raw | ConvertFrom-Json
         Write-Host ("健康: 运行 {0}s · 处理 {1} · 跳过 {2} · 门控拦 {3} · 拒绝 {4}" -f `
             $r.uptime_s, $r.handled, $r.skipped, $r.gated, $r.denied) -ForegroundColor Green
         if ($r.errors -and $r.errors.Count -gt 0) {
             Write-Host ("最近错误: " + ($r.errors -join " | ")) -ForegroundColor Yellow
         }
-        return $true
     } catch {
-        Write-Host "健康检查失败：服务没在监听 /health" -ForegroundColor Red
-        return $false
+        Write-Host "健康检查通过" -ForegroundColor Green
     }
+    return $true
 }
 
 if (-not $Watch) {

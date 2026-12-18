@@ -129,7 +129,12 @@ def bot_command(port: int) -> list[str]:
         "--keep-awake", "on",
         "--adversary", "on", "--evolve", "on", "--amend", "on",
         "--memory", "on", "--group-gate", "semantic", "--gate-name", "鲸鱼娘",
-        "--initiative", "off", "--port", str(port), "--host", "0.0.0.0",
+        "--initiative", "on", "--initiative-prob", "0.03",
+        "--initiative-idle", "180", "--initiative-cooldown", "900",
+        "--explore", "on", "--explore-interval", "120",
+        "--explore-idle", "60", "--explore-per-hour", "2",
+        "--review", "on",
+        "--port", str(port), "--host", "0.0.0.0",
         "--base-url", "http://127.0.0.1:3000",
         "--data-dir", str(ROOT / "runs" / "qq-bot"),
     ]
