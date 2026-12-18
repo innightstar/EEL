@@ -666,7 +666,13 @@ class AcpBackedChat:
 
         prompt = for_agent(text)
 
-        if getattr(text, "voice_only", False):
+        if getattr(text, "local_mic", False):
+            prompt = ("[本地麦克风] 主人正在房间里直接对你说话（不是 QQ 消息，"
+                      "也不是 QQ 语音消息；下面是自动转写，可能不准）。"
+                      "你的回复会从电脑扬声器播放；请用口语、短句、1-2 句，"
+                      "避免列表、链接、代码、表格和复杂符号；不要调用 QQ 发送接口。\n\n"
+                      + prompt)
+        elif getattr(text, "voice_only", False):
             prompt = ("[语音] 对方发来的是语音消息（上面是自动转写，可能不准；"
                       "同音错字请按上下文理解）。你的回复会优先以语音发回，"
                       "请用口语、短句、1-2 句，避免列表、链接、代码、表格和复杂符号。\n\n"

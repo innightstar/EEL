@@ -3,6 +3,7 @@
     [string]$Backend = "acp",
     [string]$Initiative = "on",
     [string]$GroupGate = "semantic",
+    [string]$Mic = "on",
     [int]$Port = 8080
 )
 
@@ -52,6 +53,7 @@ function Start-Bot {
         "--group-gate", $GroupGate,
         "--gate-name", "鲸鱼娘",
         "--initiative", $Initiative,
+        "--mic", $Mic,
         "--initiative-prob", "0.03",
         "--initiative-idle", "180",
         "--initiative-cooldown", "900",

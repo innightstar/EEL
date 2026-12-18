@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 from eel.allowlist import AllowList  # noqa: E402
 from eel.onebot import Bot  # noqa: E402
 from eel.qqtext import render_segments  # noqa: E402
-from eel.voice import tts_text  # noqa: E402
+from eel.voice import clean_transcript, tts_text  # noqa: E402
 
 
 class FakeClient:
@@ -130,6 +130,10 @@ class TestVoiceIntegration(unittest.TestCase):
     def test_record_segment_label(self):
         text = render_segments([{"type": "record", "data": {"file": "x"}}])
         self.assertEqual(text, "[语音]")
+
+    def test_clean_transcript_drops_special_tokens(self):
+        self.assertEqual(clean_transcript("今天<sil>货<sil>"), "今天 货")
+        self.assertEqual(clean_transcript("  <UNK> 在吗  "), "在吗")
 
 
 if __name__ == "__main__":

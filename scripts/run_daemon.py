@@ -130,6 +130,7 @@ def bot_command(port: int) -> list[str]:
         "--adversary", "on", "--evolve", "on", "--amend", "on",
         "--memory", "on", "--group-gate", "semantic", "--gate-name", "鲸鱼娘",
         "--initiative", "on", "--initiative-prob", "0.03",
+        "--mic", "on",
         "--initiative-idle", "180", "--initiative-cooldown", "900",
         "--explore", "on", "--explore-interval", "120",
         "--explore-idle", "60", "--explore-per-hour", "2",

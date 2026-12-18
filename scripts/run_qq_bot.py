@@ -224,6 +224,12 @@ def main() -> int:
                     help="语音：入站转写（sherpa-onnx）+ 出站合成（Windows SAPI）")
     ap.add_argument("--voice-reply", choices=("on", "off"), default="on",
                     help="收到纯语音时用语音回复（太长/失败回退文本）")
+    ap.add_argument("--mic", choices=("on", "off"), default="off",
+                    help="本地麦克风语音对话（默认关；启动脚本会显式打开）")
+    ap.add_argument("--mic-device", default="Insta360",
+                    help="输入设备名子串（默认 Insta360）")
+    ap.add_argument("--mic-wake", default="",
+                    help="唤醒词；空=任何说话都触发；如 鲸鱼娘")
     ap.add_argument("--dry-run", action="store_true",
                     help="只处理不发送（等同于 --send never）")
     ap.add_argument("--offline", action="store_true",
@@ -718,6 +724,37 @@ def main() -> int:
         print("⚠ dry-run：只处理不发送——用于确认第二条回复是谁发的")
     print(f"数据目录：{data_dir}")
 
+    mic_listener = None
+    if args.mic == "on":
+        if speech is None:
+            print("麦克风：--voice off 时无法启用（需要本地 ASR/TTS）", flush=True)
+        else:
+            from eel.mic import MicListener
+            owner = 2651208410
+
+            def _mic_respond(text: str) -> str:
+                from eel.onebot import Incoming
+
+                incoming = Incoming(
+                    scope="private", peer_id=owner, user_id=owner,
+                    text=text, sender_name="主人", self_id=242649208,
+                    voice_only=True, local_mic=True,
+                    segments=[{"type": "text", "data": {
+                        "text": f"[语音转写（自动，可能不准）] {text}"}}])
+                chat = session_factory(incoming)
+                out = chat.say(incoming)
+                return out["reply"] if isinstance(out, dict) else str(out)
+
+            mic_listener = MicListener(
+                speech=speech, respond=_mic_respond,
+                device_hint=args.mic_device, wake=args.mic_wake,
+                out_dir=data_dir / "media", log=print)
+            mic_listener.start()
+            print(f"麦克风：开（设备 {args.mic_device!r}，"
+                  f"wake={args.mic_wake or '无'}）", flush=True)
+    else:
+        print("麦克风：关", flush=True)
+
     # NapCat→Agent 的容灾恢复：重启后先把上次没处理完的消息重放
     _pending = wal.pending()
     if _pending:
@@ -745,6 +782,8 @@ def main() -> int:
 
     def _flush_state() -> None:
         try:
+            if mic_listener is not None:
+                mic_listener.stop()
             if gate is not None:
                 gate.save()
             if behaviour is not None:

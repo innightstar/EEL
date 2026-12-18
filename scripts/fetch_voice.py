@@ -4,17 +4,22 @@
     python scripts/fetch_voice.py            # wheel + 模型
     python scripts/fetch_voice.py --wheel    # 只下 wheel
     python scripts/fetch_voice.py --model    # 只下模型
+    python scripts/fetch_voice.py --pyaudio  # 只下麦克风采集用的 PyAudio
 
 首次安装运行时（一次性）：
     python scripts/fetch_voice.py --wheel
     python -m pip install --no-deps \
         runs/wheels/sherpa_onnx-2.0.4-cp312-cp312-win_amd64.whl
     python scripts/fetch_voice.py --model
+    python scripts/fetch_voice.py --pyaudio
+    python -m pip install --no-deps \
+        runs/wheels/PyAudio-0.2.14-cp312-cp312-win_amd64.whl
 
 文件：
     runs/wheels/sherpa_onnx-2.0.4-cp312-cp312-win_amd64.whl
     runs/wheels/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
     models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
+    runs/wheels/PyAudio-0.2.14-cp312-cp312-win_amd64.whl
 """
 
 from __future__ import annotations
@@ -39,6 +44,11 @@ MODEL_URL = (
     "https://www.modelscope.cn/models/csukuangfj/asr-models/resolve/master/"
     + MODEL_NAME + ".tar.bz2")
 MODEL_SIZE = 520516278
+PYAUDIO_URL = (
+    "https://mirrors.aliyun.com/pypi/packages/b0/6a/"
+    "d25812e5f79f06285767ec607b39149d02aa3b31d50c2269768f48768930/"
+    "PyAudio-0.2.14-cp312-cp312-win_amd64.whl")
+PYAUDIO_SIZE = 164126
 
 
 def fetch(url: str, target: Path, expected: int = 0) -> bool:
@@ -90,13 +100,21 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--wheel", action="store_true")
     parser.add_argument("--model", action="store_true")
+    parser.add_argument("--pyaudio", action="store_true")
     args = parser.parse_args()
-    do_wheel = args.wheel or not (args.wheel or args.model)
-    do_model = args.model or not (args.wheel or args.model)
+    any_flag = args.wheel or args.model or args.pyaudio
+    do_wheel = args.wheel or not any_flag
+    do_model = args.model or not any_flag
+    do_pyaudio = args.pyaudio or not any_flag
 
     if do_wheel:
         if not fetch(WHEEL_URL, WHEEL_DIR /
                      "sherpa_onnx-2.0.4-cp312-cp312-win_amd64.whl"):
+            return 1
+    if do_pyaudio:
+        if not fetch(PYAUDIO_URL, WHEEL_DIR /
+                     "PyAudio-0.2.14-cp312-cp312-win_amd64.whl",
+                     PYAUDIO_SIZE):
             return 1
     if do_model:
         archive = WHEEL_DIR / (MODEL_NAME + ".tar.bz2")

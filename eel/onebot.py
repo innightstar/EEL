@@ -62,6 +62,7 @@ class Incoming:
     # 群聊最近几句（由桥从 Gate.history 取出）：门控看得到、会话 Agent 也要看得到
     context: list[str] = field(default_factory=list)
     voice_only: bool = False        # 只含语音（无正文/图片）：读到了就回语音
+    local_mic: bool = False         # 来自房间麦克风（本地对话，不是 QQ）
 
     @property
     def is_self(self) -> bool:

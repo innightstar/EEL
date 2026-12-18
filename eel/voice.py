@@ -101,6 +101,12 @@ def tts_text(text: str, max_chars: int = MAX_TTS_CHARS) -> str:
     return text
 
 
+def clean_transcript(text: str) -> str:
+    """去掉 ASR 的特殊标记（如 FireRed 的 <sil>/<unk>），压缩空白。"""
+    text = re.sub(r"<sil>|<unk>", " ", str(text or ""), flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 class Speech:
     """本地语音引擎：懒加载 ASR 模型；TTS 调 PowerShell/SAPI。"""
 
@@ -143,18 +149,22 @@ class Speech:
             return self._recognizer
 
     def transcribe(self, wav_path: str | Path) -> str:
-        samples = read_wav_16k(wav_path)
-        if len(samples) == 0:
+        return self.transcribe_samples(read_wav_16k(wav_path))
+
+    def transcribe_samples(self, samples) -> str:
+        samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if samples.size == 0:
             return ""
         with self._lock:
             recognizer = self._ensure_recognizer()
             stream = recognizer.create_stream()
             stream.accept_waveform(16000, samples)
             recognizer.decode_stream(stream)
-            return str(getattr(stream.result, "text", "") or "").strip()
+            return clean_transcript(str(getattr(stream.result, "text", "") or ""))
 
-    def synthesize(self, text: str, out_dir: str | Path | None = None) -> Path:
-        spoken = tts_text(text)
+    def synthesize(self, text: str, out_dir: str | Path | None = None,
+                   max_chars: int = MAX_TTS_CHARS) -> Path:
+        spoken = tts_text(text, max_chars)
         if not spoken:
             raise ValueError("没有可朗读的文本（或超过长度限制）")
         out = Path(out_dir) if out_dir else Path(tempfile.gettempdir()) / "eel-tts"
