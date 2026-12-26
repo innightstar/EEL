@@ -64,6 +64,7 @@ class Incoming:
     context: list[str] = field(default_factory=list)
     voice_only: bool = False        # 只含语音（无正文/图片）：读到了就回语音
     local_mic: bool = False         # 来自房间麦克风（本地对话，不是 QQ）
+    precondition: str = ""          # 补回旧消息时给 Agent 的内部前置条件
 
     @property
     def is_self(self) -> bool:
@@ -93,7 +94,9 @@ def parse_event(event: dict[str, Any]) -> Incoming | None:
                     text=str(text or "").strip(),
                     message_id=event.get("message_id", ""),
                     self_id=int(event.get("self_id") or 0),
-                    raw=event, sender_name=sender_name, segments=segments)
+                    raw=event, sender_name=sender_name, segments=segments,
+                    precondition=str(
+                        event.get("eel_precondition") or "").strip())
 
 
 def _flatten(message: Any) -> str:

@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from eel.acpclient import AcpBackedChat  # noqa: E402
+from eel.onebot import Incoming, parse_event  # noqa: E402
 from eel.song import SongReply, request_name, song_for_request  # noqa: E402
 
 
@@ -84,6 +85,33 @@ class TestSongRequest(unittest.TestCase):
         self.assertIn("[声音与唱歌]", prompt)
         self.assertNotIn("[唱歌请求]", prompt)
         self.assertIn("小星星", prompt)
+
+    def test_parse_event_carries_precondition(self):
+        event = {
+            "post_type": "message", "message_type": "group",
+            "group_id": 263735866, "user_id": 752898652, "self_id": 242649208,
+            "message_id": 123, "raw_message": "旧消息",
+            "message": [{"type": "text", "data": {"text": "旧消息"}}],
+            "sender": {"nickname": "群友"},
+            "eel_precondition": "进程挂了，这段时间没回消息。",
+        }
+        incoming = parse_event(event)
+        self.assertIsNotNone(incoming)
+        self.assertEqual(incoming.precondition, "进程挂了，这段时间没回消息。")
+
+    def test_prompt_includes_precondition(self):
+        sessions = _Sessions()
+        chat = AcpBackedChat("b", sessions, _Cold())
+        incoming = Incoming(
+            scope="group", peer_id=263735866, user_id=752898652,
+            text="旧消息", message_id=123, self_id=242649208,
+            sender_name="群友",
+            segments=[{"type": "text", "data": {"text": "旧消息"}}],
+            precondition="进程挂了，这段时间没回消息。")
+        chat.say(incoming)
+        prompt = sessions.calls[0]
+        self.assertIn("[前置条件]", prompt)
+        self.assertIn("进程挂了", prompt)
 
 
 if __name__ == "__main__":

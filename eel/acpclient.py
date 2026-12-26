@@ -666,6 +666,10 @@ class AcpBackedChat:
 
         prompt = for_agent(text)
 
+        precondition = str(getattr(text, "precondition", "") or "").strip()
+        if precondition:
+            prompt = ("[前置条件] " + precondition + "\n\n" + prompt)
+
         # 声音/唱歌能力：它是外挂能力，不会出现在工具列表里；这里明确告诉他，
         # 否则 Agent 会因为没有对应工具而直接否认自己会唱。
         try:
@@ -812,8 +816,11 @@ class AcpBackedChat:
         # [[不回]] 是 Agent 自己决定的"这轮不接话"——不让裁判把它重写成回复
         if (self.adversary is not None and reply.strip() and not violations
                 and not is_no_reply(reply)):
+            review_question = raw_text
+            if precondition:
+                review_question = raw_text + "\n[前置条件] " + precondition
             critique = self.adversary.review(
-                question=raw_text, reply=reply,
+                question=review_question, reply=reply,
                 persona_block=(self.persona.prompt_block()
                                if self.persona is not None else ""),
                 memory_block=memory_block,

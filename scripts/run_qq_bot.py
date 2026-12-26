@@ -183,6 +183,8 @@ def main() -> int:
                     help="群聊门控：off 全回 / mention 只回@ / semantic 先判断")
     ap.add_argument("--gate-name", default="鲸鱼娘",
                     help="门控里用的 bot 名字")
+    ap.add_argument("--group-gate-min-confidence", type=float, default=0.7,
+                    help="群聊语义门禁置信度阈值（默认 0.7；补回扫描也用）")
     ap.add_argument("--review", choices=("on", "off"), default="on",
                     help="间隔重复：学过的条目按 1/3/7/21/60 天回访")
     ap.add_argument("--explore", choices=("on", "off"), default="on",
@@ -463,8 +465,10 @@ def main() -> int:
 
         gate = Gate(mode=args.group_gate, call=make_caller(),
                     bot_name=args.gate_name,
+                    min_confidence=args.group_gate_min_confidence,
                     history_path=data_dir / "gate-history.json")
-        print(f"群聊门控：{args.group_gate}（@{args.gate_name} 直接回）")
+        print(f"群聊门控：{args.group_gate}（@{args.gate_name} 直接回；"
+              f"阈值 {args.group_gate_min_confidence:g}）")
         print(f"群聊上下文：载入 {len(gate.history)} 条"
               f"（{data_dir / 'gate-history.json'}）")
     else:
