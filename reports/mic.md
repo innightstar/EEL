@@ -33,8 +33,9 @@
   请用口语短句，别调用 QQ 发送接口
 - `eel/voice.py`：新增 `transcribe_samples()`（免写 wav）、`synthesize(..., max_chars=)`；
   新增 `clean_transcript()` 去掉 FireRed 输出的 `<sil>/<unk>` 标记
-- `scripts/start_bot.ps1` 默认 `--mic on`；`scripts/run_daemon.bot_command` 也加 `--mic on`
-  （所以开机/哨兵重启都会带麦克风）
+- `scripts/start_bot.ps1` 与 `scripts/run_daemon.bot_command` 原为 `--mic on`；
+  **2026-12-27 已改为 `--mic off`**（本机当前 bot 以 `--mic off` 运行；以后要恢复，
+  需要显式 `start_bot.ps1 -Mic on` 并同步改 `run_daemon.bot_command`）
 - `scripts/fetch_voice.py`：增加 PyAudio wheel 下载（`--pyaudio`）
 
 
@@ -86,10 +87,12 @@
 
 ## 现在的状态与开关
 
-- bot 当前运行：`--mic on`，`麦克风：开（设备 'Insta360'，wake=无）`，
-  `麦克风门禁：semantic`，health ok，哨兵在跑
-- 关麦克风：`python scripts/run_qq_bot.py ... --mic off`，或
-  `scripts/start_bot.ps1 -Mic off`；自动重启路径（`run_daemon.bot_command`）目前写死 `--mic on`
+- bot 当前运行：`--mic off`，启动日志 `麦克风：关`；QQ 文字/语音回复、TTS/RVC、
+  群聊都仍然可用。哨兵在跑，自动重启路径也已改成 `--mic off`。
+- 本机 EEL 开机自启已移除；详见 [autostart.md](autostart.md)。重启后需要手动
+  运行 `scripts/boot_eel.ps1`。
+- 要重新打开本地麦克风：`scripts/start_bot.ps1 -Mic on`，并同步改
+  `run_daemon.bot_command`；或临时 `python scripts/run_qq_bot.py ... --mic on`
 - 唤醒词：默认**没有**，改用语义门禁过滤；要更硬的关键词匹配：
   `--mic-wake 鲸鱼娘`（ASR 可能把“鲸鱼”听成“金鱼”，需要时可放宽/调整词）；
   语义门禁可单独关：`--mic-gate off`；也可以随时 `--mic off`

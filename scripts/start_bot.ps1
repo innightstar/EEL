@@ -3,7 +3,7 @@
     [string]$Backend = "acp",
     [string]$Initiative = "on",
     [string]$GroupGate = "semantic",
-    [string]$Mic = "on",
+    [string]$Mic = "off",
     [int]$Port = 8080
 )
 

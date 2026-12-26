@@ -82,6 +82,7 @@ class TestDaemonLaunchArgs(unittest.TestCase):
         self.assertIn("26379", args)
         self.assertIn("--keep-awake", args)
         self.assertIn("on", args)
+        self.assertIn("--mic off", args)
 
 
 if __name__ == "__main__":

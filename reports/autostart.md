@@ -48,15 +48,19 @@ Redis 启动日志 `D:\Redis\autostart.log`。
 - 重复跑 boot_eel：全 skip，不重复起进程
 - NapCat：TCP 3000 + `get_status.online=true` 作为就绪判据；已在线时 skip
 
-## Startup 现状
+## Startup 现状（2026-12-27 已移除 EEL 自启）
 
-```
-Startup\EEL-Boot.cmd     # 唯一的 EEL 启动项
-```
+- 已把 `Startup\EEL-Boot.cmd` 移出 Startup，备份在
+  `runs/autostart-backup-20261227/EEL-Boot.cmd`；当前没有 EEL 开机自启。
+- 当前正在运行的 bot / 哨兵 / NapCat / Redis / RVC 不受影响，直到重启；
+  重启后需要手动运行 `scripts/boot_eel.ps1` 才会再起来。
+- 本地麦克风另外关掉了：`start_bot.ps1` 和 `run_daemon.bot_command` 现在都是
+  `--mic off`，本机 bot 当前也以 `--mic off` 运行；QQ 文字/语音回复不受影响。
+- QQNT 的普通 QQ 自启仍在注册表 Run；它只会开普通 QQ，不会拉起 NapCat / 机器人 /
+  麦克风。若连普通 QQ 也不要开机自启，要另行禁用 QQNT 的 Run 项。
+- 恢复 EEL 开机自启：把备份的 `EEL-Boot.cmd` 复制回 Startup 文件夹。
 
 旧的 `EEL-Redis.cmd` / `EEL-Bot-Sentinels.cmd` 已移除。
-**QQNT 的普通 QQ 自启还在**（注册表 Run）；boot_eel 会杀掉它并用 NapCat 注入版替代。
-如果你希望开机后 QQ 直接由 NapCat 启动（不再先起普通 QQ 再被杀），可以再禁用 QQNT 的 Run 项。
 
 ## 仍需注意
 

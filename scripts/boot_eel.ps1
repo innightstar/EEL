@@ -1,4 +1,5 @@
-# EEL boot orchestrator (run by Startup\EEL-Boot.cmd).
+# EEL boot orchestrator (formerly run by Startup\EEL-Boot.cmd; autostart
+# removed 2026-12-27; run manually when needed).
 # Order: Redis topology -> NapCat/QQ -> sentinels -> bot.
 # ASCII only: Windows PowerShell 5 reads BOM-less files as ANSI.
 $ErrorActionPreference = "Continue"
