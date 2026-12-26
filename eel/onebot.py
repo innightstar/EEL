@@ -40,6 +40,7 @@ from typing import Any, Callable
 from .allowlist import AllowList
 from .qqtext import is_no_reply
 from .song import song_for_request
+from .voice import take_voice_marker
 
 PRIVATE = "private"
 GROUP = "group"
@@ -311,6 +312,10 @@ class Bot:
             traceback.print_exc()
             reply = "（内部错误，已记录）"
 
+        # Agent 可以在 QQ 文字回复最前面加 [[语音]] 主动选择语音回复；
+        # 标记只控制投递形态，永远不发给用户。
+        reply, wants_voice = take_voice_marker(str(reply or ""))
+
         # 事后门控：Agent 先看到全部消息、先自己决定说不说；
         # 门控再判一次并记成标签（Agent 的 [[不回]] 优先，不发送）
         _text = str(reply or "").strip()
@@ -375,10 +380,14 @@ class Bot:
                         result["policy"] = policy_info
                     return result
 
-        # 语音回复：收到纯语音时合成语音，直接走 OneBot 发送，
-        # 并在 HTTP 响应里**不给 reply**，避免 NapCat quick-reply 再发一条文本。
+        # 语音回复：纯语音输入自动语音；文字输入则由 Agent 用 [[语音]] 标记主动选择。
+        # 合成后直接走 OneBot 发送，并在 HTTP 响应里**不给 reply**，
+        # 避免 NapCat quick-reply 再发一条文本。
         if (self.speech is not None and self.voice_reply
-                and incoming.voice_only and not agent_skipped):
+                and (incoming.voice_only or wants_voice) and not agent_skipped):
+            if wants_voice and not incoming.voice_only:
+                print(f"[语音] Agent 选择语音回复（mid={incoming.message_id}）",
+                      flush=True)
             try:
                 from .voice import tts_text
 

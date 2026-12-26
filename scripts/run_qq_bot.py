@@ -226,7 +226,8 @@ def main() -> int:
     ap.add_argument("--voice", choices=("on", "off"), default="on",
                     help="语音：入站转写（sherpa-onnx）+ 出站合成（Windows SAPI）")
     ap.add_argument("--voice-reply", choices=("on", "off"), default="on",
-                    help="收到纯语音时用语音回复（太长/失败回退文本）")
+                    help="语音回复：纯语音自动；QQ 文字消息可让 Agent 用 "
+                         "[[语音]] 主动选择（太长/失败回退文本）")
     ap.add_argument("--tts-engine", choices=("auto", "edge", "sapi"),
                     default="auto",
                     help="TTS：auto=Edge 神经语音，失败回退 SAPI；"
@@ -726,7 +727,8 @@ def main() -> int:
                         rvc_f0_method=args.rvc_f0,
                         rvc_protect=args.rvc_protect)
         print("语音：开（入站转写"
-              + (" + 纯语音回复" if args.voice_reply == "on" else "；只转写不回语音")
+              + (" + 语音回复（纯语音自动，文字消息 Agent 可用 [[语音]] 选择）"
+                 if args.voice_reply == "on" else "；只转写不回语音")
               + f"；TTS {args.tts_engine} / {args.tts_voice}）", flush=True)
         if not speech.model_available:
             print(f"⚠ 找不到 ASR 模型：{speech.model_dir}"

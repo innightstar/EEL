@@ -9,7 +9,9 @@ sys.path.insert(0, str(ROOT))
 from eel.allowlist import AllowList  # noqa: E402
 from eel.onebot import Bot  # noqa: E402
 from eel.qqtext import render_segments  # noqa: E402
-from eel.voice import clean_transcript, tts_text  # noqa: E402
+from eel.voice import (  # noqa: E402
+    clean_transcript, take_voice_marker, tts_text,
+)
 
 
 class FakeClient:
@@ -68,6 +70,14 @@ def voice_event(mid=1):
                          "data": {"file": "abc-voice-id", "url": "x"}}]}
 
 
+def text_event(mid=2, text="在吗"):
+    return {"post_type": "message", "message_type": "group",
+            "group_id": 900, "user_id": 42, "self_id": 1,
+            "message_id": mid,
+            "sender": {"nickname": "甲"},
+            "message": [{"type": "text", "data": {"text": text}}]}
+
+
 class TestVoiceIntegration(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -119,6 +129,39 @@ class TestVoiceIntegration(unittest.TestCase):
         result = bot.handle(voice_event())
         self.assertEqual(client.sent_segments, [])
         self.assertEqual(result.get("reply"), "在的")
+
+    def test_agent_can_choose_voice_on_text_message(self):
+        bot, client, speech, session = self._bot("[[语音]]在呢，怎么了")
+        result = bot.handle(text_event(text="在吗"))
+        self.assertTrue(speech.spoken, "Agent 标记后应该调用 TTS")
+        self.assertEqual(speech.spoken[0], "在呢，怎么了")
+        self.assertEqual(len(client.sent_segments), 1,
+                         "应该直接发一条 record")
+        self.assertEqual(client.sent_text, [])
+        self.assertTrue(result.get("voice"))
+        self.assertNotIn("reply", result,
+                         "语音回复不能再带文本 quick-reply")
+
+    def test_voice_marker_falls_back_to_text_without_marker(self):
+        bot, client, speech, session = self._bot(
+            "[[语音]]这是一条太长的回复", voice_max_chars=5)
+        result = bot.handle(text_event(text="说点长的"))
+        self.assertEqual(client.sent_segments, [])
+        self.assertEqual(result.get("reply"), "这是一条太长的回复")
+        self.assertNotIn("[[语音]]", result.get("reply", ""))
+
+    def test_voice_marker_disabled_sends_clean_text(self):
+        bot, client, speech, session = self._bot(
+            "[[语音]]在的", voice_reply=False)
+        result = bot.handle(text_event(text="在吗"))
+        self.assertEqual(client.sent_segments, [])
+        self.assertEqual(result.get("reply"), "在的")
+
+    def test_take_voice_marker(self):
+        self.assertEqual(take_voice_marker("[[语音]]在呢")[0], "在呢")
+        self.assertTrue(take_voice_marker("[[向语音]]在呢")[1])
+        self.assertEqual(take_voice_marker("正常回复")[0], "正常回复")
+        self.assertFalse(take_voice_marker("正常回复")[1])
 
     def test_tts_text_strips_markup_and_caps(self):
         cleaned = tts_text("**好的**，链接 https://example.com/x 已收到")

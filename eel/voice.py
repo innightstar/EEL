@@ -93,6 +93,17 @@ def read_wav_16k(path: str | Path) -> np.ndarray:
 
 _EMOJI = re.compile(
     "[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]", flags=re.UNICODE)
+VOICE_MARKER = re.compile(r"\[\[\s*向?语音\s*\]\]")
+
+
+def take_voice_marker(text: str) -> tuple[str, bool]:
+    """取 Agent 的主动语音标记 [[语音]]（兼容旧的 [[向语音]]）。
+
+    返回 (干净正文, 是否请求了语音)。标记本身不会发给用户。
+    """
+    raw = str(text or "")
+    wanted = bool(VOICE_MARKER.search(raw))
+    return VOICE_MARKER.sub("", raw).strip(), wanted
 
 
 def tts_text(text: str, max_chars: int = MAX_TTS_CHARS) -> str:
@@ -101,7 +112,8 @@ def tts_text(text: str, max_chars: int = MAX_TTS_CHARS) -> str:
     text = re.sub(r"```.*?```", "（代码略）", text, flags=re.S)
     text = re.sub(r"`([^`]*)`", r"\1", text)
     text = re.sub(r"https?://\S+", "链接", text)
-    text = re.sub(r"\[\[\s*不回\s*\]\]|\[\[向?语音\]\]", "", text)
+    text = VOICE_MARKER.sub("", text)
+    text = re.sub(r"\[\[\s*不回\s*\]\]", "", text)
     text = re.sub(r"\*\*|__|\*|_|~~|#+|>+|^\s*[-+•]\s*", "", text,
                   flags=re.M)
     text = _EMOJI.sub("", text)

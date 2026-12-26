@@ -9,7 +9,7 @@
 |---|---|
 | 进（语音消息） | NapCat `get_record` 把 silk 转成 wav → 本地 sherpa-onnx 中文 ASR → 转写文本进 Agent |
 | 出（回复） | Agent 的回复 → Windows SAPI（zh-CN Huihui）合成 wav → OneBot `record` 段 → NapCat 转 silk 发送 |
-| 触发 | **只对“纯语音”消息自动语音回复**；文本消息照旧走 quick-reply；回复超过 160 字/合成失败则回退文本 |
+| 触发 | 纯语音消息自动语音回复；QQ 文字消息默认 quick-reply，也可由 Agent 在回复最前面加 `[[语音]]` 主动选择语音；回复超过 160 字/合成失败则回退文本 |
 | 开关 | `--voice on|off`（默认 on，总开关）、`--voice-reply on|off`（默认 on） |
 
 ## 组件
@@ -30,7 +30,8 @@
   - 语音回复：合成 → `send_segments(record)` → **HTTP 响应里不再带 `reply`**，
     所以 NapCat quick-reply 不会再发一条文本；同时把 `鲸鱼娘：[语音] …` 记进群上下文
 - `eel/qqtext.py`：record 段渲染为 `[语音]`
-- `eel/acpclient.py`：voice_only 时给 Agent 加提示——对方发语音，回复优先语音，口语短句
+- `eel/acpclient.py`：voice_only 时给 Agent 加提示——对方发语音，回复优先语音，口语短句；
+  每轮还告诉 Agent 可用 `[[语音]]` 主动选择 QQ 文字消息的语音回复
 - `scripts/run_qq_bot.py`：`--voice` / `--voice-reply` 参数，启动时打印
 - `scripts/fetch_voice.py`：下载 sherpa-onnx wheel（Aliyun 镜像）与模型（ModelScope）
 - `scripts/sapi_tts.ps1`：ASCII-only 的 SAPI 合成脚本（文本走 UTF-8 文件）

@@ -85,6 +85,7 @@ class TestSongRequest(unittest.TestCase):
         self.assertIn("[声音与唱歌]", prompt)
         self.assertNotIn("[唱歌请求]", prompt)
         self.assertIn("小星星", prompt)
+        self.assertIn("[[语音]]", prompt)
 
     def test_parse_event_carries_precondition(self):
         event = {
